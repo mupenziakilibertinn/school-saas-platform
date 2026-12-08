@@ -1,8 +1,6 @@
 "use client";
 
-export const dynamic = "force-dynamic";
-
-import React, { useState, useEffect, useCallback } from "react";
+import React, { Suspense, useState, useEffect, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   TeacherSession,
@@ -54,7 +52,7 @@ const PAGE_COPY: Record<
   },
 };
 
-export default function SchoolTeacherDashboardPage() {
+function SchoolTeacherDashboardContent() {
   const params = useParams<{ schoolId: string }>();
   const router = useRouter();
   const rawSchoolId = decodeURIComponent(params?.schoolId || "").trim();
@@ -187,5 +185,19 @@ export default function SchoolTeacherDashboardPage() {
         <TeacherReportCardView session={session} />
       )}
     </TeacherDashboardMenu>
+  );
+}
+
+export default function SchoolTeacherDashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-slate-950 text-amber-300 text-xs font-black uppercase tracking-widest">
+          Opening School Teacher Workspace...
+        </div>
+      }
+    >
+      <SchoolTeacherDashboardContent />
+    </Suspense>
   );
 }
