@@ -1,172 +1,378 @@
 "use client";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { useParams } from "next/navigation";
+import { doc, onSnapshot, setDoc, serverTimestamp } from "firebase/firestore";
+import { db } from "@/lib/firebase"; // <-- Adjust path to match your Firebase config file
 
-import React, { useState } from "react";
-import { useSchool } from "@/context/SchoolContext";
+// Import Modular Rooms
+import TimetableMenuRoom from "./timetable/TimetableMenuRoom";
+import TimetableRulesRoom from "./timetable/TimetableRulesRoom";
+import TimetableGeneratorRoom from "./timetable/TimetableGeneratorRoom";
+import TimetableClassRoom from "./timetable/TimetableClassRoom";
+import TimetableTeacherRoom from "./timetable/TimetableTeacherRoom";
 
-export default function TimetableRoom() {
-  const { timetable, addTimetableSlot } = useSchool();
-  const [selectedClass, setSelectedClass] = useState("P1 A");
-  const [selectedDay, setSelectedDay] = useState("Monday");
+type TimetableRoomType = "menu" | "rules" | "generator" | "classView" | "teacherView";
 
-  const [timeSlot, setTimeSlot] = useState("");
-  const [subject, setSubject] = useState("Mathematics");
-  const [teacher, setTeacher] = useState("");
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+export interface TimetableLevelConfig {
+  schoolName?: string;
+  academicYear?: string;
+  workingDays?: string[];
+  rules?: {
+    avoidTeacherGaps?: boolean;
+    maxConsecutiveTeacherPeriods?: boolean;
+    [key: string]: any;
+  };
+  [key: string]: any;
+}
 
-  const handleAddSlot = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setSuccess("");
+export default function TimetableMasterRoom() {
+  const params = useParams();
+  const schoolId = ((params.schoolId as string) || "ngs").toLowerCase();
+  const schoolIdRef = useRef(schoolId);
+  schoolIdRef.current = schoolId;
 
-    if (!timeSlot.trim() || !teacher.trim()) {
-      setError("Please fill in time slot and assigned teacher name.");
-      return;
+  const [schoolName, setSchoolName] = useState<string>("New Generation School");
+  const [selectedLevel, setSelectedLevel] = useState<string>("primary");
+  const [activeRoom, setActiveRoom] = useState<TimetableRoomType>("menu");
+
+  // Theme & View Mode States (matching your settings pattern)
+  const [systemTheme, setSystemTheme] = useState<"light" | "dark" | "system">("light");
+  const [globalViewMode, setGlobalViewMode] = useState<"small" | "medium" | "large">("medium");
+
+  const [levelConfigs, setLevelConfigs] = useState<Record<string, TimetableLevelConfig>>({});
+  const levelConfigsRef = useRef<Record<string, TimetableLevelConfig>>({});
+  levelConfigsRef.current = levelConfigs;
+
+  const schoolNameRef = useRef(schoolName);
+  schoolNameRef.current = schoolName;
+
+  const [autoSaveStatus, setAutoSaveStatus] = useState("");
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadLocalTenantData = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const curId = schoolIdRef.current;
+
+    const savedName = localStorage.getItem(`school_name_${curId}`);
+    if (savedName) setSchoolName(savedName);
+
+    const savedTheme = localStorage.getItem(`school_system_theme_${curId}`);
+    if (savedTheme) setSystemTheme(savedTheme as "light" | "dark" | "system");
+
+    const savedViewMode = localStorage.getItem(`school_global_view_mode_${curId}`);
+    if (savedViewMode) setGlobalViewMode(savedViewMode as "small" | "medium" | "large");
+
+    const savedConfigs = localStorage.getItem(`timetable_room_configs_${curId}`);
+    if (savedConfigs) {
+      try {
+        const parsed = JSON.parse(savedConfigs);
+        setLevelConfigs(parsed);
+        levelConfigsRef.current = parsed;
+      } catch (e) {}
     }
+  }, []);
 
-    addTimetableSlot({
-      day: selectedDay,
-      time: timeSlot.trim(),
-      subject,
-      teacher: teacher.trim(),
-      room: "Room 101",
-      classStream: selectedClass,
-    });
+  useEffect(() => {
+    loadLocalTenantData();
+    const handleUpdate = () => loadLocalTenantData();
+    window.addEventListener("schoolSettingsUpdated", handleUpdate);
+    window.addEventListener("storage", handleUpdate);
+    return () => {
+      window.removeEventListener("schoolSettingsUpdated", handleUpdate);
+      window.removeEventListener("storage", handleUpdate);
+    };
+  }, [schoolId, loadLocalTenantData]);
 
-    setSuccess(`Period successfully added to ${selectedClass} (${selectedDay})!`);
-    setTimeSlot("");
-    setTeacher("");
+  // Real-time Cloud Firestore sync for timetable configs & general school settings
+  useEffect(() => {
+    const curId = schoolIdRef.current;
+
+    const timetableDocRef = doc(db, "schools", curId, "settings", "timetable");
+    const unsubscribeTimetable = onSnapshot(
+      timetableDocRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.levelConfigs && typeof data.levelConfigs === "object") {
+            setLevelConfigs(data.levelConfigs);
+            levelConfigsRef.current = data.levelConfigs;
+            if (typeof window !== "undefined") {
+              localStorage.setItem(
+                `timetable_room_configs_${curId}`,
+                JSON.stringify(data.levelConfigs)
+              );
+            }
+          }
+          if (typeof data.schoolName === "string" && data.schoolName.trim()) {
+            setSchoolName(data.schoolName);
+            if (typeof window !== "undefined") {
+              localStorage.setItem(`school_name_${curId}`, data.schoolName);
+            }
+          }
+        }
+      },
+      (error) => {
+        console.error("Firestore timetable settings listener error:", error);
+      }
+    );
+
+    const generalDocRef = doc(db, "schools", curId, "settings", "general");
+    const unsubscribeGeneral = onSnapshot(
+      generalDocRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (typeof data.schoolName === "string" && data.schoolName.trim()) {
+            setSchoolName(data.schoolName);
+            if (typeof window !== "undefined") {
+              localStorage.setItem(`school_name_${curId}`, data.schoolName);
+            }
+          }
+          if (
+            data.systemTheme === "light" ||
+            data.systemTheme === "dark" ||
+            data.systemTheme === "system"
+          ) {
+            setSystemTheme(data.systemTheme);
+            if (typeof window !== "undefined") {
+              localStorage.setItem(`school_system_theme_${curId}`, data.systemTheme);
+            }
+          }
+          if (
+            data.globalViewMode === "small" ||
+            data.globalViewMode === "medium" ||
+            data.globalViewMode === "large"
+          ) {
+            setGlobalViewMode(data.globalViewMode);
+            if (typeof window !== "undefined") {
+              localStorage.setItem(`school_global_view_mode_${curId}`, data.globalViewMode);
+            }
+          }
+        }
+      },
+      (error) => {
+        console.error("Firestore general settings listener error:", error);
+      }
+    );
+
+    return () => {
+      unsubscribeTimetable();
+      unsubscribeGeneral();
+    };
+  }, [schoolId]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    };
+  }, []);
+
+  // Apply theme & view scaling dynamically to document root (matching your registration room)
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      const root = document.documentElement;
+      if (systemTheme === "dark") {
+        root.classList.add("dark");
+      } else if (systemTheme === "light") {
+        root.classList.remove("dark");
+      } else {
+        const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        if (prefersDark) root.classList.add("dark");
+        else root.classList.remove("dark");
+      }
+      if (globalViewMode === "small") root.style.fontSize = "13px";
+      else if (globalViewMode === "large") root.style.fontSize = "17px";
+      else root.style.fontSize = "15px";
+    }
+  }, [systemTheme, globalViewMode]);
+
+  const currentConfig: TimetableLevelConfig = levelConfigs[selectedLevel] || {
+    schoolName,
+    academicYear: "2026/2027",
+    workingDays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+    rules: { avoidTeacherGaps: true, maxConsecutiveTeacherPeriods: false },
   };
 
-  const filteredSchedule = timetable.filter(
-    (item) => item.classStream === selectedClass && item.day === selectedDay
-  );
+  const setTimedStatus = (msg: string, durationMs = 2000) => {
+    if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    setAutoSaveStatus(msg);
+    statusTimerRef.current = setTimeout(() => {
+      setAutoSaveStatus("");
+      statusTimerRef.current = null;
+    }, durationMs);
+  };
 
-  const handlePrint = () => {
-    window.print();
+  const persistTimetableConfigs = async (
+    targetSchoolId: string,
+    configsToSave: Record<string, TimetableLevelConfig>,
+    currentSchoolName: string
+  ) => {
+    try {
+      await setDoc(
+        doc(db, "schools", targetSchoolId, "settings", "timetable"),
+        {
+          schoolId: targetSchoolId,
+          schoolName: currentSchoolName,
+          levelConfigs: configsToSave,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      setTimedStatus("Synced to Cloud", 2000);
+    } catch (err) {
+      console.error("Failed to sync timetable config to Firestore:", err);
+      setTimedStatus("Saved locally (offline)", 3000);
+    }
+  };
+
+  const updateConfig = (updates: Partial<TimetableLevelConfig>) => {
+    const curId = schoolIdRef.current;
+    const curSchoolName = schoolNameRef.current;
+    const baseConfig = levelConfigsRef.current[selectedLevel] || {
+      schoolName: curSchoolName,
+      academicYear: "2026/2027",
+      workingDays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+      rules: { avoidTeacherGaps: true, maxConsecutiveTeacherPeriods: false },
+    };
+
+    const updatedLevelData: TimetableLevelConfig = {
+      ...baseConfig,
+      ...updates,
+      schoolName: curSchoolName,
+    };
+
+    const newConfigs: Record<string, TimetableLevelConfig> = {
+      ...levelConfigsRef.current,
+      [selectedLevel]: updatedLevelData,
+    };
+
+    setLevelConfigs(newConfigs);
+    levelConfigsRef.current = newConfigs;
+
+    if (typeof window !== "undefined") {
+      localStorage.setItem(`timetable_room_configs_${curId}`, JSON.stringify(newConfigs));
+    }
+
+    setAutoSaveStatus("Saving...");
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      persistTimetableConfigs(curId, newConfigs, curSchoolName);
+    }, 350);
+  };
+
+  const roomsList: { id: TimetableRoomType; label: string }[] = [
+    { id: "menu", label: "🏠 Hub" },
+    { id: "rules", label: "⚙️ Rules" },
+    { id: "generator", label: "⚡ Generator" },
+    { id: "classView", label: "📖 Classes" },
+    { id: "teacherView", label: "👨‍🏫 Teachers" },
+  ];
+
+  const handleSelectRoom = (room: string) => {
+    if (
+      room === "menu" ||
+      room === "rules" ||
+      room === "generator" ||
+      room === "classView" ||
+      room === "teacherView"
+    ) {
+      setActiveRoom(room);
+    } else {
+      setActiveRoom("menu");
+    }
   };
 
   return (
-    <div className="space-y-6">
-      <div className="bg-[#F8FAFC] text-slate-900 p-6 md:p-8 rounded-3xl border border-slate-300/80 flex flex-wrap justify-between items-center gap-4 shadow-xl">
-        <div>
-          <span className="text-amber-700 font-extrabold text-[10px] uppercase tracking-widest bg-amber-100 px-2.5 py-1 rounded-md border border-amber-300">
-            Scheduling Suite
-          </span>
-          <h2 className="text-xl font-black text-slate-900 mt-2">📅 Class Timetable & Schedule Management</h2>
-          <p className="text-xs text-slate-600 mt-1">Configure weekly lesson periods, instructor allocations, and daily breaks.</p>
+    <div
+      className={`space-y-2 animate-fadeIn pb-12 relative transition-colors duration-300 mt-[-10px] ${
+        systemTheme === "dark" ? "bg-slate-950 text-slate-100" : "text-slate-900"
+      }`}
+    >
+      {/* THEME-RESPONSIVE COMPACT TOP BAR */}
+      <div
+        className={`p-2.5 md:px-4 rounded-2xl border-2 shadow-xs flex flex-wrap justify-between items-center gap-2 transition-colors ${
+          systemTheme === "dark"
+            ? "bg-slate-900 border-slate-700 text-slate-100"
+            : "bg-white border-blue-200 text-slate-900"
+        }`}
+      >
+        {/* Horizontal Room Tabs */}
+        <div className="flex items-center space-x-1.5 overflow-x-auto py-0.5">
+          {roomsList.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => setActiveRoom(r.id)}
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition cursor-pointer border ${
+                activeRoom === r.id
+                  ? systemTheme === "dark"
+                    ? "bg-blue-800 text-amber-300 border-blue-600 shadow-xs"
+                    : "bg-blue-900 text-amber-300 border-blue-950 shadow-xs"
+                  : systemTheme === "dark"
+                  ? "bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700"
+                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+              }`}
+            >
+              {r.label}
+            </button>
+          ))}
         </div>
-        <div className="flex space-x-3">
-          <select
-            value={selectedClass}
-            onChange={(e) => setSelectedClass(e.target.value)}
-            className="px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 shadow-sm"
-          >
-            <option value="P1 A">Primary 1 A</option>
-            <option value="P2 A">Primary 2 A</option>
-            <option value="P6 A">Primary 6 A</option>
-            <option value="Baby Class">Baby Class</option>
-          </select>
-          <button onClick={handlePrint} className="bg-amber-700 hover:bg-amber-800 text-white font-extrabold text-xs px-5 py-2.5 rounded-xl transition shadow-md">
-            🖨️ Print Master Timetable
-          </button>
+
+        {/* Real-time Auto-Save status badge */}
+        <div className="flex items-center space-x-2">
+          {autoSaveStatus && (
+            <span
+              className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border ${
+                autoSaveStatus.includes("offline")
+                  ? "text-amber-700 bg-amber-50 border-amber-300"
+                  : systemTheme === "dark"
+                  ? "text-emerald-400 bg-emerald-950/50 border-emerald-800"
+                  : "text-emerald-700 bg-emerald-50 border-emerald-300"
+              }`}
+            >
+              ☁️ {autoSaveStatus}
+            </span>
+          )}
         </div>
       </div>
 
-      <div className="bg-[#F8FAFC] text-slate-900 p-6 md:p-8 rounded-3xl border border-slate-300/80 space-y-4 shadow-xl">
-        <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">Add Lesson Period</h3>
-
-        {error && <div className="p-3 bg-red-100 border border-red-300 text-red-700 text-xs rounded-xl font-bold">{error}</div>}
-        {success && <div className="p-3 bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs rounded-xl font-bold">{success}</div>}
-
-        <form onSubmit={handleAddSlot} className="grid grid-cols-1 md:grid-cols-5 gap-4">
-          <select
-            value={selectedDay}
-            onChange={(e) => setSelectedDay(e.target.value)}
-            className="px-4 py-3 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 shadow-sm"
-          >
-            <option value="Monday">Monday</option>
-            <option value="Tuesday">Tuesday</option>
-            <option value="Wednesday">Wednesday</option>
-            <option value="Thursday">Thursday</option>
-            <option value="Friday">Friday</option>
-          </select>
-
-          <input
-            type="text"
-            placeholder="Time (e.g. 08:00 - 08:40)"
-            value={timeSlot}
-            onChange={(e) => setTimeSlot(e.target.value)}
-            className="px-4 py-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 font-mono shadow-sm placeholder:text-slate-400"
-          />
-
-          <select
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className="px-4 py-3 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 shadow-sm"
-          >
-            <option value="Mathematics">Mathematics</option>
-            <option value="English">English</option>
-            <option value="Kinyarwanda">Kinyarwanda</option>
-            <option value="Science">Science & Tech</option>
-            <option value="Social Studies">Social Studies</option>
-            <option value="☕ BREAK">☕ BREAK</option>
-            <option value="🍲 LUNCH">🍲 LUNCH</option>
-          </select>
-
-          <input
-            type="text"
-            placeholder="Assigned Teacher Name *"
-            value={teacher}
-            onChange={(e) => setTeacher(e.target.value)}
-            className="px-4 py-3 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 shadow-sm placeholder:text-slate-400 font-medium"
-          />
-
-          <button
-            type="submit"
-            className="bg-amber-700 hover:bg-amber-800 text-white font-extrabold text-xs px-4 py-3 rounded-xl transition shadow-md"
-          >
-            + Assign Period
-          </button>
-        </form>
-      </div>
-
-      <div className="bg-[#F8FAFC] rounded-3xl border border-slate-300/80 overflow-hidden shadow-xl text-slate-900">
-        <div className="bg-slate-200/70 px-6 py-4 border-b border-slate-300 flex justify-between items-center">
-          <span className="text-xs font-black text-slate-800">
-            Active Schedule for <span className="text-amber-800">{selectedClass}</span> — <span className="text-slate-900">{selectedDay}</span>
-          </span>
-          <span className="text-[10px] font-mono text-amber-900 bg-amber-100 px-2.5 py-1 rounded-md border border-amber-300 font-bold">{filteredSchedule.length} Periods Configured</span>
-        </div>
-        <table className="w-full text-left text-sm text-slate-800">
-          <thead className="bg-slate-100 text-[11px] uppercase text-slate-600 font-black border-b border-slate-300">
-            <tr>
-              <th className="px-6 py-3.5">Time Period</th>
-              <th className="px-6 py-3.5">Subject / Activity</th>
-              <th className="px-6 py-3.5">Assigned Teacher</th>
-              <th className="px-6 py-3.5">Venue</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {filteredSchedule.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="px-6 py-8 text-center text-slate-500 text-xs font-medium">
-                  No timetable slots configured for {selectedClass} on {selectedDay}. Use the form above to add periods.
-                </td>
-              </tr>
-            ) : (
-              filteredSchedule.map((item) => (
-                <tr key={item.id} className={item.subject.includes("BREAK") || item.subject.includes("LUNCH") ? "bg-amber-50 text-amber-900 font-extrabold" : "hover:bg-slate-100 transition"}>
-                  <td className="px-6 py-3.5 font-mono text-xs text-amber-800 font-bold">{item.time}</td>
-                  <td className="px-6 py-3.5 font-extrabold text-slate-900">{item.subject}</td>
-                  <td className="px-6 py-3.5 text-slate-700 font-semibold">{item.teacher}</td>
-                  <td className="px-6 py-3.5 text-xs text-slate-500 font-mono font-medium">{item.room}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      {/* RENDER ACTIVE MODULAR ROOM */}
+      {activeRoom === "menu" && (
+        <TimetableMenuRoom onSelectRoom={handleSelectRoom} schoolName={schoolName} />
+      )}
+      {activeRoom === "rules" && (
+        <TimetableRulesRoom
+          config={currentConfig}
+          onChange={updateConfig}
+          selectedLevel={selectedLevel}
+          onNext={() => setActiveRoom("generator")}
+        />
+      )}
+      {activeRoom === "generator" && (
+        <TimetableGeneratorRoom
+          config={currentConfig}
+          onChange={updateConfig}
+          selectedLevel={selectedLevel}
+          onBackToRules={() => setActiveRoom("rules")}
+        />
+      )}
+      {activeRoom === "classView" && (
+        <TimetableClassRoom
+          config={currentConfig}
+          onChange={updateConfig}
+          selectedLevel={selectedLevel}
+          onBackToGenerator={() => setActiveRoom("generator")}
+        />
+      )}
+      {activeRoom === "teacherView" && (
+        <TimetableTeacherRoom
+          config={currentConfig}
+          selectedLevel={selectedLevel}
+          onBackToGenerator={() => setActiveRoom("generator")}
+        />
+      )}
     </div>
   );
 }
