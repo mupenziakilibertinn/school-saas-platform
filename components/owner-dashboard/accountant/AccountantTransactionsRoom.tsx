@@ -1,5 +1,4 @@
 "use client";
-
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   addDoc,
@@ -41,10 +40,14 @@ export interface FinancialTxRecord {
 interface AccountantTransactionsRoomProps {
   tenantKey: string;
   rules: AccountingRulesConfig;
-  lang?: AccountantLang;
+  lang?: AccountantLang | "rw";
   actorName?: string;
   onNotify: (msg: string, isError?: boolean) => void;
 }
+
+const DEFAULT_TERMS = ["Term 1", "Term 2", "Term 3"];
+const DEFAULT_INCOME_CATEGORIES = ["School Fees", "Other Income"];
+const DEFAULT_EXPENSE_CATEGORIES = ["Salaries", "Supplies", "Utilities", "Other"];
 
 export default function AccountantTransactionsRoom({
   tenantKey,
@@ -53,25 +56,51 @@ export default function AccountantTransactionsRoom({
   actorName = "School Admin / Accountant",
   onNotify,
 }: AccountantTransactionsRoomProps) {
+  const termsList = useMemo(
+    () => (rules.termsList?.length ? rules.termsList : DEFAULT_TERMS),
+    [rules.termsList]
+  );
+  const incomeCategories = useMemo(
+    () =>
+      rules.incomeCategories?.length
+        ? rules.incomeCategories
+        : DEFAULT_INCOME_CATEGORIES,
+    [rules.incomeCategories]
+  );
+  const expenseCategories = useMemo(
+    () =>
+      rules.expenseCategories?.length
+        ? rules.expenseCategories
+        : DEFAULT_EXPENSE_CATEGORIES,
+    [rules.expenseCategories]
+  );
+  const accountsList = useMemo(
+    () => (Array.isArray(rules.accounts) ? rules.accounts : []),
+    [rules.accounts]
+  );
+  const defaultTermFee = Number(rules.defaultTermFee ?? 0);
+  const currencyLabel = rules.currencyLabel || "RWF";
+  const expenseApprovalThreshold = Number(rules.expenseApprovalThreshold ?? 0);
+  const receiptPrefix = rules.receiptPrefix || "RCP";
+
   const [transactions, setTransactions] = useState<FinancialTxRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
-
   const [txType, setTxType] = useState<FinancialTxType>("fee_payment");
   const [partyName, setPartyName] = useState<string>("");
   const [classOrRole, setClassOrRole] = useState<string>("");
-  const [term, setTerm] = useState<string>(rules.termsList[0] || "Term 1");
+  const [term, setTerm] = useState<string>(termsList[0] || "Term 1");
   const [category, setCategory] = useState<string>(
-    rules.incomeCategories[0] || "School Fees"
+    incomeCategories[0] || "School Fees"
   );
   const [accountName, setAccountName] = useState<string>(
-    rules.accounts[0]?.name || "School Cash"
+    accountsList[0]?.name || "School Cash"
   );
   const [toAccountName, setToAccountName] = useState<string>(
-    rules.accounts[1]?.name || "Bank Account"
+    accountsList[1]?.name || "Bank Account"
   );
   const [amount, setAmount] = useState<string>(
-    rules.defaultTermFee > 0 ? String(rules.defaultTermFee) : ""
+    defaultTermFee > 0 ? String(defaultTermFee) : ""
   );
   const [paymentMethod, setPaymentMethod] = useState<string>("Cash");
   const [referenceCode, setReferenceCode] = useState<string>("");
@@ -80,8 +109,9 @@ export default function AccountantTransactionsRoom({
 
   const t = useCallback(
     (en: string, fr: string, rw: string) => {
-      if (lang === "fr") return fr;
-      if (lang === "rw") return rw;
+      const currentLang = lang as string;
+      if (currentLang === "fr") return fr;
+      if (currentLang === "rw") return rw;
       return en;
     },
     [lang]
@@ -90,9 +120,7 @@ export default function AccountantTransactionsRoom({
   useEffect(() => {
     if (txType === "expense") {
       setCategory((prev) =>
-        rules.expenseCategories.includes(prev)
-          ? prev
-          : rules.expenseCategories[0] || "Other"
+        expenseCategories.includes(prev) ? prev : expenseCategories[0] || "Other"
       );
     } else if (txType === "salary") {
       setCategory("Salaries");
@@ -100,28 +128,28 @@ export default function AccountantTransactionsRoom({
       setCategory("Account Transfer");
     } else {
       setCategory((prev) =>
-        rules.incomeCategories.includes(prev)
+        incomeCategories.includes(prev)
           ? prev
-          : rules.incomeCategories[0] || "School Fees"
+          : incomeCategories[0] || "School Fees"
       );
     }
-  }, [txType, rules.incomeCategories, rules.expenseCategories]);
+  }, [txType, incomeCategories, expenseCategories]);
 
   useEffect(() => {
     setTerm((prev) =>
-      rules.termsList.includes(prev) ? prev : rules.termsList[0] || "Term 1"
+      termsList.includes(prev) ? prev : termsList[0] || "Term 1"
     );
-    if (rules.accounts.length > 0) {
+    if (accountsList.length > 0) {
       setAccountName((prev) =>
-        rules.accounts.some((a) => a.name === prev) ? prev : rules.accounts[0].name
+        accountsList.some((a) => a.name === prev) ? prev : accountsList[0].name
       );
       setToAccountName((prev) =>
-        rules.accounts.some((a) => a.name === prev)
+        accountsList.some((a) => a.name === prev)
           ? prev
-          : rules.accounts[1]?.name || rules.accounts[0].name
+          : accountsList[1]?.name || accountsList[0].name
       );
     }
-  }, [rules.termsList, rules.accounts]);
+  }, [termsList, accountsList]);
 
   const loadTransactions = useCallback(async () => {
     if (!tenantKey) return;
@@ -142,7 +170,6 @@ export default function AccountantTransactionsRoom({
           statusRaw === "reversed"
             ? statusRaw
             : "approved";
-
         const typeRaw = String(raw.txType || "fee_payment");
         const parsedType: FinancialTxType =
           typeRaw === "other_income" ||
@@ -151,7 +178,6 @@ export default function AccountantTransactionsRoom({
           typeRaw === "transfer"
             ? typeRaw
             : "fee_payment";
-
         return {
           id: d.id,
           schoolId: String(raw.schoolId || tenantKey),
@@ -159,7 +185,7 @@ export default function AccountantTransactionsRoom({
           category: String(raw.category || ""),
           partyName: String(raw.partyName || ""),
           classOrRole: String(raw.classOrRole || ""),
-          term: String(raw.term || rules.termsList[0] || "Term 1"),
+          term: String(raw.term || termsList[0] || "Term 1"),
           accountName: String(raw.accountName || "School Cash"),
           toAccountName: String(raw.toAccountName || ""),
           amount: Math.max(0, Number(raw.amount || 0)),
@@ -172,7 +198,6 @@ export default function AccountantTransactionsRoom({
           createdAt: String(raw.createdAt || ""),
         };
       });
-
       list.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
       setTransactions(list);
     } catch (err) {
@@ -188,16 +213,15 @@ export default function AccountantTransactionsRoom({
     } finally {
       setLoading(false);
     }
-  }, [tenantKey, rules.termsList, actorName, onNotify, t]);
+  }, [tenantKey, termsList, actorName, onNotify, t]);
 
   useEffect(() => {
-    loadTransactions();
+    void loadTransactions();
   }, [loadTransactions]);
 
   const handleRecordTx = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tenantKey) return;
-
     const numericAmount = Number(amount || 0);
     if (!numericAmount || numericAmount <= 0) {
       onNotify(
@@ -210,7 +234,6 @@ export default function AccountantTransactionsRoom({
       );
       return;
     }
-
     if (txType !== "transfer" && !partyName.trim()) {
       onNotify(
         t(
@@ -222,7 +245,6 @@ export default function AccountantTransactionsRoom({
       );
       return;
     }
-
     if (txType === "transfer" && accountName === toAccountName) {
       onNotify(
         t(
@@ -234,7 +256,6 @@ export default function AccountantTransactionsRoom({
       );
       return;
     }
-
     if (rules.requireNoteOnAdjustment && !note.trim()) {
       onNotify(
         t(
@@ -246,22 +267,18 @@ export default function AccountantTransactionsRoom({
       );
       return;
     }
-
     setSubmitting(true);
     const nowIso = new Date().toISOString();
     const receiptNumber = rules.autoGenerateReceiptCode
-      ? `${rules.receiptPrefix}-${Date.now().toString().slice(-6)}`
+      ? `${receiptPrefix}-${Date.now().toString().slice(-6)}`
       : "";
-
     const requiresApproval =
       (txType === "expense" || txType === "salary") &&
-      rules.expenseApprovalThreshold > 0 &&
-      numericAmount > rules.expenseApprovalThreshold;
-
+      expenseApprovalThreshold > 0 &&
+      numericAmount > expenseApprovalThreshold;
     const approvalStatus: FinancialTxRecord["approvalStatus"] = requiresApproval
       ? "pending_approval"
       : "approved";
-
     const flags: string[] = [];
     if (
       rules.flagDuplicateReferences &&
@@ -276,12 +293,11 @@ export default function AccountantTransactionsRoom({
     }
     if (
       rules.flagLargeTransactions &&
-      rules.expenseApprovalThreshold > 0 &&
-      numericAmount > rules.expenseApprovalThreshold
+      expenseApprovalThreshold > 0 &&
+      numericAmount > expenseApprovalThreshold
     ) {
       flags.push("above_threshold");
     }
-
     try {
       const docRef = await addDoc(collection(db, "financial_transactions"), {
         schoolId: tenantKey,
@@ -309,7 +325,6 @@ export default function AccountantTransactionsRoom({
         recordedBy: actorName,
         createdAt: nowIso,
       });
-
       await addDoc(collection(db, "audit_logs"), {
         schoolId: tenantKey,
         txId: docRef.id,
@@ -321,24 +336,22 @@ export default function AccountantTransactionsRoom({
         flags,
         timestamp: nowIso,
       });
-
       setPartyName("");
       setClassOrRole("");
-      setAmount(rules.defaultTermFee > 0 ? String(rules.defaultTermFee) : "");
+      setAmount(defaultTermFee > 0 ? String(defaultTermFee) : "");
       setReferenceCode("");
       setNote("");
-
       onNotify(
         requiresApproval
           ? t(
               `Transaction recorded and sent to Approvals (${receiptNumber || docRef.id.slice(-6)}).`,
-              `Transaction enregistrée et envoyée en approbation.`,
-              `Igikorwa cyanditswe kandi cyoherejwe mu kwemezwa.`
+              "Transaction enregistrée et envoyée en approbation.",
+              "Igikorwa cyanditswe kandi cyoherejwe mu kwemezwa."
             )
           : t(
               `Transaction recorded (${receiptNumber || docRef.id.slice(-6)}).`,
-              `Transaction enregistrée.`,
-              `Igikorwa cy'imari cyanditswe neza.`
+              "Transaction enregistrée.",
+              "Igikorwa cy'imari cyanditswe neza."
             )
       );
       await loadTransactions();
@@ -393,13 +406,14 @@ export default function AccountantTransactionsRoom({
             )}
           </p>
         </div>
-
         <select
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value as "ALL" | FinancialTxType)}
           className="border-2 border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold bg-white"
         >
-          <option value="ALL">{t("All Types", "Tous les Types", "Ubwoko Bwose")}</option>
+          <option value="ALL">
+            {t("All Types", "Tous les Types", "Ubwoko Bwose")}
+          </option>
           <option value="fee_payment">{typeLabel("fee_payment")}</option>
           <option value="other_income">{typeLabel("other_income")}</option>
           <option value="expense">{typeLabel("expense")}</option>
@@ -424,7 +438,6 @@ export default function AccountantTransactionsRoom({
           <option value="salary">{typeLabel("salary")}</option>
           <option value="transfer">{typeLabel("transfer")}</option>
         </select>
-
         {txType !== "transfer" ? (
           <>
             <input
@@ -454,7 +467,7 @@ export default function AccountantTransactionsRoom({
               onChange={(e) => setAccountName(e.target.value)}
               className="border-2 border-slate-300 rounded-xl px-3 py-2 text-xs font-bold bg-white"
             >
-              {rules.accounts.map((a) => (
+              {accountsList.map((a) => (
                 <option key={a.id} value={a.name}>
                   {t("From", "De", "Kuva")}: {a.name}
                 </option>
@@ -465,7 +478,7 @@ export default function AccountantTransactionsRoom({
               onChange={(e) => setToAccountName(e.target.value)}
               className="border-2 border-slate-300 rounded-xl px-3 py-2 text-xs font-bold bg-white sm:col-span-2"
             >
-              {rules.accounts.map((a) => (
+              {accountsList.map((a) => (
                 <option key={a.id} value={a.name}>
                   {t("To", "Vers", "Kuri")}: {a.name}
                 </option>
@@ -473,71 +486,68 @@ export default function AccountantTransactionsRoom({
             </select>
           </>
         )}
-
         <select
           value={term}
           onChange={(e) => setTerm(e.target.value)}
           className="border-2 border-slate-300 rounded-xl px-3 py-2 text-xs font-bold bg-white"
         >
-          {rules.termsList.map((tm) => (
+          {termsList.map((tm) => (
             <option key={tm} value={tm}>
               {tm}
             </option>
           ))}
         </select>
-
         {txType !== "transfer" && (
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
             className="border-2 border-slate-300 rounded-xl px-3 py-2 text-xs font-bold bg-white sm:col-span-2"
           >
-            {(txType === "expense"
-              ? rules.expenseCategories
-              : rules.incomeCategories
-            ).map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
+            {(txType === "expense" ? expenseCategories : incomeCategories).map(
+              (cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              )
+            )}
           </select>
         )}
-
         {txType !== "transfer" && (
           <select
             value={accountName}
             onChange={(e) => setAccountName(e.target.value)}
             className="border-2 border-slate-300 rounded-xl px-3 py-2 text-xs font-bold bg-white"
           >
-            {rules.accounts.map((a) => (
+            {accountsList.map((a) => (
               <option key={a.id} value={a.name}>
                 {a.name}
               </option>
             ))}
           </select>
         )}
-
         <input
           type="number"
           min={1}
           required
-          placeholder={`${t("Amount", "Montant", "Umubare")} (${rules.currencyLabel})`}
+          placeholder={`${t("Amount", "Montant", "Umubare")} (${currencyLabel})`}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           className="border-2 border-slate-300 rounded-xl px-3 py-2 text-xs font-bold bg-white"
         />
-
         <select
           value={paymentMethod}
           onChange={(e) => setPaymentMethod(e.target.value)}
           className="border-2 border-slate-300 rounded-xl px-3 py-2 text-xs font-bold bg-white"
         >
-          <option value="Cash">{t("Cash", "Espèces", "Amafaranga (Cash)")}</option>
-          <option value="Bank Transfer">{t("Bank", "Banque", "Banki")}</option>
+          <option value="Cash">
+            {t("Cash", "Espèces", "Amafaranga (Cash)")}
+          </option>
+          <option value="Bank Transfer">
+            {t("Bank", "Banque", "Banki")}
+          </option>
           <option value="Mobile Money">Mobile Money</option>
           <option value="Cheque">{t("Cheque", "Chèque", "Sheki")}</option>
         </select>
-
         <input
           type="text"
           placeholder={t("Ref / Tx ID", "Réf / ID", "Nomero ya Ref")}
@@ -545,7 +555,6 @@ export default function AccountantTransactionsRoom({
           onChange={(e) => setReferenceCode(e.target.value)}
           className="border-2 border-slate-300 rounded-xl px-3 py-2 text-xs font-bold bg-white"
         />
-
         <div className="sm:col-span-6 flex flex-col sm:flex-row gap-2.5">
           <input
             type="text"
@@ -579,13 +588,23 @@ export default function AccountantTransactionsRoom({
           <table className="w-full text-left border-collapse text-xs">
             <thead className="bg-slate-100 uppercase text-[10px] font-black text-slate-700 border-b">
               <tr>
-                <th className="p-3">{t("Receipt", "Reçu", "Inyemezabuguzi")}</th>
+                <th className="p-3">
+                  {t("Receipt", "Reçu", "Inyemezabuguzi")}
+                </th>
                 <th className="p-3">{t("Type", "Type", "Ubwoko")}</th>
-                <th className="p-3">{t("Party / Account", "Partie / Compte", "Uwo Bireba / Konti")}</th>
+                <th className="p-3">
+                  {t(
+                    "Party / Account",
+                    "Partie / Compte",
+                    "Uwo Bireba / Konti"
+                  )}
+                </th>
                 <th className="p-3">{t("Category", "Catégorie", "Icyiciro")}</th>
                 <th className="p-3">{t("Amount", "Montant", "Umubare")}</th>
                 <th className="p-3">{t("Status", "Statut", "Imiterere")}</th>
-                <th className="p-3">{t("By / Time", "Par / Heure", "Na / Igihe")}</th>
+                <th className="p-3">
+                  {t("By / Time", "Par / Heure", "Na / Igihe")}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y font-semibold">
@@ -594,16 +613,20 @@ export default function AccountantTransactionsRoom({
                   <td className="p-3 font-mono text-[11px] text-slate-600">
                     {item.receiptNumber || "—"}
                   </td>
-                  <td className="p-3 font-black text-slate-900">{typeLabel(item.txType)}</td>
+                  <td className="p-3 font-black text-slate-900">
+                    {typeLabel(item.txType)}
+                  </td>
                   <td className="p-3">
-                    <div className="font-bold text-slate-900">{item.partyName || "—"}</div>
+                    <div className="font-bold text-slate-900">
+                      {item.partyName || "—"}
+                    </div>
                     <div className="text-[11px] text-slate-500">
                       {item.accountName} • {item.paymentMethod}
                     </div>
                   </td>
                   <td className="p-3">{item.category}</td>
                   <td className="p-3 font-black">
-                    {item.amount.toLocaleString()} {rules.currencyLabel}
+                    {item.amount.toLocaleString()} {currencyLabel}
                   </td>
                   <td className="p-3">
                     <span
@@ -619,7 +642,9 @@ export default function AccountantTransactionsRoom({
                     </span>
                   </td>
                   <td className="p-3 text-[11px] text-slate-600">
-                    <div className="font-bold text-slate-800">{item.recordedBy}</div>
+                    <div className="font-bold text-slate-800">
+                      {item.recordedBy}
+                    </div>
                     <div>
                       {item.createdAt
                         ? new Date(item.createdAt).toLocaleString()

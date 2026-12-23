@@ -9,10 +9,13 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+
+export type AccountantLang = "en" | "fr";
 export type SchoolLevelKey = "nursery" | "primary" | "oLevel" | "aLevel";
 export type FeeAudienceType = "all_students" | "new_learners" | "individual_opt_in";
 export type ItemAssignmentMode = "mandatory" | "accountant_assigned";
 export type BudgetVisibilityMode = "admin_only" | "permitted_accountants";
+
 export interface AccountantPermissions {
   schoolFeesRegistration: boolean;
   incomeRegistration: boolean;
@@ -24,6 +27,7 @@ export interface AccountantPermissions {
   approvalPermissions: boolean;
   cashAndBankManagement: boolean;
 }
+
 export interface BudgetRulesConfig {
   visibilityMode: BudgetVisibilityMode;
   enforceCategoryLimits: boolean;
@@ -32,6 +36,7 @@ export interface BudgetRulesConfig {
   allowBudgetTransfers: boolean;
   alertThresholdPercent: number;
 }
+
 export interface StockItemRecord {
   id: string;
   name: string;
@@ -42,6 +47,7 @@ export interface StockItemRecord {
   unitCost: number;
   updatedAt?: string;
 }
+
 export interface StockRulesConfig {
   trackStockLevels: boolean;
   preventNegativeStock: boolean;
@@ -49,6 +55,7 @@ export interface StockRulesConfig {
   lowStockAlertsEnabled: boolean;
   autoDeductOnUniformOrSupplyIssue: boolean;
 }
+
 export interface IncomeSubItemPrice {
   id: string;
   applyMode: "level" | "class";
@@ -59,6 +66,7 @@ export interface IncomeSubItemPrice {
   assignmentMode?: ItemAssignmentMode;
   allowAccountantEditAmount?: boolean;
 }
+
 export interface IncomeSubItem {
   id: string;
   name: string;
@@ -67,6 +75,7 @@ export interface IncomeSubItem {
   allowAccountantEditAmount?: boolean;
   classPrices: IncomeSubItemPrice[];
 }
+
 export interface StudentMaterialRequirement {
   id: string;
   name: string;
@@ -78,6 +87,7 @@ export interface StudentMaterialRequirement {
   classNames: string[];
   notes?: string;
 }
+
 export interface FeeRuleItem {
   id: string;
   applyMode?: "level" | "class";
@@ -108,6 +118,7 @@ export interface FeeRuleItem {
   allowInstallments: boolean;
   maxInstallments: number | null;
 }
+
 export interface CategoryBudgetItem {
   id: string;
   name: string;
@@ -117,18 +128,21 @@ export interface CategoryBudgetItem {
   allowAccountantEditAmount?: boolean;
   subItems?: IncomeSubItem[];
 }
+
 export interface AccountItem {
   id: string;
   name: string;
   accountType: "cash" | "bank" | "mobile_money" | "other";
   openingBalance: number;
 }
+
 export interface PeriodBillingData {
   categories: CategoryBudgetItem[];
   feeRules: FeeRuleItem[];
   stockItems?: StockItemRecord[];
   studentMaterials?: StudentMaterialRequirement[];
 }
+
 export interface AccountingRulesConfig {
   schoolId: string;
   accountingMode: "term_billing" | "cash_only";
@@ -159,21 +173,37 @@ export interface AccountingRulesConfig {
   allowBoardingDaySplit?: boolean;
   allowScholarshipsExemptions?: boolean;
   updatedAt?: string;
+
+  // Compatibility fields expected by AccountantTransactionsRoom & AccountantReportRoom
+  termsList?: string[];
+  incomeCategories?: string[];
+  expenseCategories?: string[];
+  defaultTermFee?: number;
+  requireNoteOnAdjustment?: boolean;
+  autoGenerateReceiptCode?: boolean;
+  receiptPrefix?: string;
+  flagDuplicateReferences?: boolean;
+  flagLargeTransactions?: boolean;
+  [key: string]: unknown;
 }
+
 interface SchoolLevelConfigItem {
   enabled: boolean;
   language?: string;
   midtermsCount?: string;
 }
+
 interface SchoolClassStreamItem {
   id: string;
   level: SchoolLevelKey;
   name: string;
 }
+
 interface LevelOption {
   key: SchoolLevelKey;
   title: string;
 }
+
 interface DeletePromptState {
   targetType:
     | "feeRule"
@@ -186,6 +216,7 @@ interface DeletePromptState {
   title: string;
   description: string;
 }
+
 type PeriodActionPrompt =
   | {
       kind: "clearCurrentTerm";
@@ -205,7 +236,9 @@ type PeriodActionPrompt =
       materialsCount: number;
       subItemsCount: number;
     };
+
 type ResetTargetKind = "history" | "payments";
+
 interface ResetWizardState {
   target: ResetTargetKind;
   academicYear: string;
@@ -213,18 +246,21 @@ interface ResetWizardState {
   step: 1 | 2 | 3;
   phraseInput: string;
 }
+
 const DEFAULT_LEVEL_OPTIONS: LevelOption[] = [
   { key: "nursery", title: "Nursery" },
   { key: "primary", title: "Primary" },
   { key: "oLevel", title: "O-Level" },
   { key: "aLevel", title: "A-Level" },
 ];
+
 const DEFAULT_SCHOOL_LEVELS: Record<SchoolLevelKey, SchoolLevelConfigItem> = {
   nursery: { enabled: true },
   primary: { enabled: true },
   oLevel: { enabled: false },
   aLevel: { enabled: false },
 };
+
 export const DEFAULT_BUDGET_RULES: BudgetRulesConfig = {
   visibilityMode: "permitted_accountants",
   enforceCategoryLimits: true,
@@ -233,6 +269,7 @@ export const DEFAULT_BUDGET_RULES: BudgetRulesConfig = {
   allowBudgetTransfers: false,
   alertThresholdPercent: 80,
 };
+
 export const DEFAULT_STOCK_RULES: StockRulesConfig = {
   trackStockLevels: true,
   preventNegativeStock: true,
@@ -240,6 +277,7 @@ export const DEFAULT_STOCK_RULES: StockRulesConfig = {
   lowStockAlertsEnabled: true,
   autoDeductOnUniformOrSupplyIssue: false,
 };
+
 export const DEFAULT_ACCOUNTANT_PERMISSIONS: AccountantPermissions = {
   schoolFeesRegistration: true,
   incomeRegistration: true,
@@ -251,11 +289,13 @@ export const DEFAULT_ACCOUNTANT_PERMISSIONS: AccountantPermissions = {
   approvalPermissions: false,
   cashAndBankManagement: false,
 };
+
 function makePeriodKey(year: string, term: string): string {
   const y = String(year || "2026-2027").trim().toLowerCase();
   const t = String(term || "Term 1").trim().toLowerCase();
   return `${y}__${t}`;
 }
+
 function isValidLevelKey(raw: unknown): raw is SchoolLevelKey {
   return (
     raw === "nursery" ||
@@ -264,21 +304,26 @@ function isValidLevelKey(raw: unknown): raw is SchoolLevelKey {
     raw === "aLevel"
   );
 }
+
 function normalizeAssignmentMode(raw: unknown): ItemAssignmentMode {
   return raw === "accountant_assigned" ? "accountant_assigned" : "mandatory";
 }
+
 function getLevelTitle(key: SchoolLevelKey): string {
   return DEFAULT_LEVEL_OPTIONS.find((item) => item.key === key)?.title || key;
 }
+
 function normalizeSchoolKey(raw: string): string {
   return String(raw || "")
     .trim()
     .toLowerCase()
     .replace(/\s+/g, "");
 }
+
 function getLocalRulesBackupKey(tenantKey: string): string {
   return `school_accounting_rules_${normalizeSchoolKey(tenantKey) || "school"}`;
 }
+
 function stripUndefinedDeep<T>(value: T): T {
   if (Array.isArray(value)) {
     return value
@@ -296,9 +341,11 @@ function stripUndefinedDeep<T>(value: T): T {
   }
   return value;
 }
+
 function cloneDeep<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
+
 function normalizeStringList(rawList: unknown, activeItem?: string): string[] {
   const baseList: string[] = Array.isArray(rawList)
     ? rawList.map((t) => String(t || "").trim()).filter(Boolean)
@@ -323,6 +370,7 @@ function normalizeStringList(rawList: unknown, activeItem?: string): string[] {
     return true;
   });
 }
+
 function normalizeTermsList(rawTerms: unknown, activeTerm?: string): string[] {
   const merged = normalizeStringList(rawTerms);
   const finalList =
@@ -343,6 +391,7 @@ function normalizeTermsList(rawTerms: unknown, activeTerm?: string): string[] {
     return true;
   });
 }
+
 function extractAcademicYearsFromObject(obj: Record<string, unknown>): {
   years: string[];
   activeYear?: string;
@@ -365,6 +414,7 @@ function extractAcademicYearsFromObject(obj: Record<string, unknown>): {
   const years = normalizeStringList(listCandidate, activeCandidate);
   return { years, activeYear: activeCandidate };
 }
+
 function docMatchesPeriod(
   raw: Record<string, unknown>,
   targetYear: string,
@@ -396,6 +446,7 @@ function docMatchesPeriod(
   }
   return false;
 }
+
 function isPaymentTransactionDoc(raw: Record<string, unknown>): boolean {
   const kind = String(raw.kind ?? raw.type ?? raw.entryType ?? "")
     .trim()
@@ -416,6 +467,7 @@ function isPaymentTransactionDoc(raw: Record<string, unknown>): boolean {
     Boolean(raw.receiptNumber)
   );
 }
+
 async function deleteMatchingDocsInCollection(
   colRef: ReturnType<typeof collection>,
   predicate: (raw: Record<string, unknown>) => boolean,
@@ -435,6 +487,7 @@ async function deleteMatchingDocsInCollection(
   }
   return deleted;
 }
+
 function normalizeSubItems(
   rawSubItems: unknown,
   parentAssignmentMode: ItemAssignmentMode = "mandatory"
@@ -489,6 +542,7 @@ function normalizeSubItems(
     })
     .filter((s) => Boolean(s.name));
 }
+
 function normalizeStudentMaterials(
   rawItems: unknown
 ): StudentMaterialRequirement[] {
@@ -528,6 +582,7 @@ function normalizeStudentMaterials(
     })
     .filter((m) => Boolean(m.name));
 }
+
 function normalizeStockItems(rawItems: unknown): StockItemRecord[] {
   if (!Array.isArray(rawItems)) return [];
   return rawItems
@@ -573,6 +628,7 @@ export function getSubItemPriceForScope(
   }
   return Math.max(0, Number(subItem.defaultAmount) || 0);
 }
+
 export function getSubItemEditPermissionForScope(
   subItem: IncomeSubItem,
   levelKey: SchoolLevelKey,
@@ -600,6 +656,7 @@ export function getSubItemEditPermissionForScope(
   }
   return Boolean(subItem.allowAccountantEditAmount);
 }
+
 export function getSubItemAssignmentModeForScope(
   subItem: IncomeSubItem,
   levelKey: SchoolLevelKey,
@@ -624,6 +681,7 @@ export function getSubItemAssignmentModeForScope(
   }
   return normalizeAssignmentMode(subItem.assignmentMode);
 }
+
 export function calculateBundleTotalForScope(
   source: CategoryBudgetItem | undefined,
   levelKey: SchoolLevelKey,
@@ -654,6 +712,7 @@ export function calculateBundleTotalForScope(
   const total = breakdown.reduce((sum, item) => sum + item.amount, 0);
   return { total, breakdown };
 }
+
 export function buildDefaultRules(schoolId: string): AccountingRulesConfig {
   const cleanId = normalizeSchoolKey(schoolId) || "school";
   const initialCategories: CategoryBudgetItem[] = [
@@ -747,6 +806,26 @@ export function buildDefaultRules(schoolId: string): AccountingRulesConfig {
     },
   ];
   const defaultKey = makePeriodKey("2026-2027", "Term 1");
+  const defaultAccounts: AccountItem[] = [
+    {
+      id: "acc_cash",
+      name: "Cash Box",
+      accountType: "cash",
+      openingBalance: 0,
+    },
+    {
+      id: "acc_bank",
+      name: "School Bank Account",
+      accountType: "bank",
+      openingBalance: 0,
+    },
+    {
+      id: "acc_momo",
+      name: "Mobile Money",
+      accountType: "mobile_money",
+      openingBalance: 0,
+    },
+  ];
   return {
     schoolId: cleanId,
     accountingMode: "term_billing",
@@ -768,26 +847,7 @@ export function buildDefaultRules(schoolId: string): AccountingRulesConfig {
         studentMaterials: [],
       },
     },
-    accounts: [
-      {
-        id: "acc_cash",
-        name: "Cash Box",
-        accountType: "cash",
-        openingBalance: 0,
-      },
-      {
-        id: "acc_bank",
-        name: "School Bank Account",
-        accountType: "bank",
-        openingBalance: 0,
-      },
-      {
-        id: "acc_momo",
-        name: "Mobile Money",
-        accountType: "mobile_money",
-        openingBalance: 0,
-      },
-    ],
+    accounts: defaultAccounts,
     budgetRules: { ...DEFAULT_BUDGET_RULES },
     stockRules: { ...DEFAULT_STOCK_RULES },
     stockItems: initialStock,
@@ -802,8 +862,22 @@ export function buildDefaultRules(schoolId: string): AccountingRulesConfig {
     allowStudentAddons: true,
     allowBoardingDaySplit: true,
     allowScholarshipsExemptions: true,
+    termsList: ["Term 1", "Term 2", "Term 3"],
+    incomeCategories: initialCategories
+      .filter((c) => c.type === "income")
+      .map((c) => c.name),
+    expenseCategories: initialCategories
+      .filter((c) => c.type === "expense")
+      .map((c) => c.name),
+    defaultTermFee: 0,
+    requireNoteOnAdjustment: false,
+    autoGenerateReceiptCode: true,
+    receiptPrefix: "RCP",
+    flagDuplicateReferences: true,
+    flagLargeTransactions: false,
   };
 }
+
 function normalizeCategoriesArray(rawCats: unknown): CategoryBudgetItem[] {
   if (!Array.isArray(rawCats)) return [];
   return rawCats.map((item, idx) => {
@@ -828,6 +902,7 @@ function normalizeCategoriesArray(rawCats: unknown): CategoryBudgetItem[] {
     };
   });
 }
+
 function normalizeFeeRulesArray(
   rawRules: unknown,
   defaultTerm: string,
@@ -902,6 +977,7 @@ function normalizeFeeRulesArray(
     };
   });
 }
+
 export function normalizeAccountingRules(
   schoolId: string,
   raw: Record<string, unknown> | undefined
@@ -922,7 +998,7 @@ export function normalizeAccountingRules(
     activeYearFromRaw
   );
   const terms = normalizeTermsList(
-    raw.terms ?? raw.termsText,
+    raw.terms ?? raw.termsText ?? raw.termsList,
     typeof raw.currentTerm === "string" ? raw.currentTerm : undefined
   );
   const currentAcademicYear =
@@ -1092,6 +1168,12 @@ export function normalizeAccountingRules(
   };
   const minChildrenRaw = Number(raw.multiChildMinChildren ?? 2);
   const discountPctRaw = Number(raw.defaultSiblingDiscountPercent ?? 10);
+  const incomeCats = activePeriod.categories
+    .filter((c) => c.type === "income")
+    .map((c) => c.name);
+  const expenseCats = activePeriod.categories
+    .filter((c) => c.type === "expense")
+    .map((c) => c.name);
   return {
     schoolId: base.schoolId,
     accountingMode:
@@ -1153,6 +1235,33 @@ export function normalizeAccountingRules(
         ? true
         : Boolean(raw.allowScholarshipsExemptions),
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
+    termsList: terms,
+    incomeCategories:
+      Array.isArray(raw.incomeCategories) && raw.incomeCategories.length > 0
+        ? (raw.incomeCategories as string[])
+        : incomeCats,
+    expenseCategories:
+      Array.isArray(raw.expenseCategories) && raw.expenseCategories.length > 0
+        ? (raw.expenseCategories as string[])
+        : expenseCats,
+    defaultTermFee:
+      typeof raw.defaultTermFee === "number"
+        ? raw.defaultTermFee
+        : Number(raw.defaultFeeTarget ?? 0) || 0,
+    requireNoteOnAdjustment: Boolean(raw.requireNoteOnAdjustment),
+    autoGenerateReceiptCode:
+      raw.autoGenerateReceiptCode === undefined
+        ? true
+        : Boolean(raw.autoGenerateReceiptCode),
+    receiptPrefix:
+      typeof raw.receiptPrefix === "string" && raw.receiptPrefix.trim()
+        ? raw.receiptPrefix.trim()
+        : "RCP",
+    flagDuplicateReferences:
+      raw.flagDuplicateReferences === undefined
+        ? true
+        : Boolean(raw.flagDuplicateReferences),
+    flagLargeTransactions: Boolean(raw.flagLargeTransactions),
   };
 }
 function syncActivePeriodIntoMap(
@@ -1170,13 +1279,15 @@ function syncActivePeriodIntoMap(
   };
   return existingMap;
 }
+
 interface AccountantSettingsRoomProps {
   tenantKey: string;
   rules: AccountingRulesConfig;
-  lang: "en" | "fr";
+  lang: AccountantLang;
   onRulesSaved: (nextRules: AccountingRulesConfig) => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
+
 export default function AccountantSettingsRoom({
   tenantKey,
   rules,
@@ -1186,6 +1297,7 @@ export default function AccountantSettingsRoom({
 }: AccountantSettingsRoomProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
   const isDirtyRef = useRef<boolean>(false);
+
   const loadInitialRules = useCallback((): AccountingRulesConfig => {
     const propNormalized = normalizeAccountingRules(
       tenantKey,
@@ -1214,6 +1326,7 @@ export default function AccountantSettingsRoom({
     }
     return propNormalized;
   }, [tenantKey, rules]);
+
   const [draft, setDraft] = useState<AccountingRulesConfig>(() =>
     loadInitialRules()
   );
@@ -1313,6 +1426,7 @@ export default function AccountantSettingsRoom({
   const [accName, setAccName] = useState<string>("");
   const [accType, setAccType] = useState<AccountItem["accountType"]>("cash");
   const [accOpening, setAccOpening] = useState<string>("0");
+
   const markDirtyAndSetDraft = useCallback(
     (updater: (prev: AccountingRulesConfig) => AccountingRulesConfig) => {
       isDirtyRef.current = true;
@@ -1326,6 +1440,7 @@ export default function AccountantSettingsRoom({
     },
     []
   );
+
   const handleSelectPeriod = useCallback(
     (nextYearRaw?: string, nextTermRaw?: string) => {
       isDirtyRef.current = true;
@@ -1372,11 +1487,18 @@ export default function AccountantSettingsRoom({
           stockItems: nextStockItems,
           studentMaterials: nextMaterials,
           periodDataByKey: savedMap,
+          incomeCategories: nextCategories
+            .filter((c) => c.type === "income")
+            .map((c) => c.name),
+          expenseCategories: nextCategories
+            .filter((c) => c.type === "expense")
+            .map((c) => c.name),
         };
       });
     },
     [tenantKey]
   );
+
   const applySchoolAcademicYears = useCallback(
     (rawYears: unknown, rawActiveYear?: unknown) => {
       const activeYear =
@@ -1404,6 +1526,7 @@ export default function AccountantSettingsRoom({
     },
     []
   );
+
   const loadSchoolStructureFromStorage = useCallback(() => {
     if (typeof window === "undefined" || !tenantKey) return;
     let deletedSet = new Set<string>();
@@ -1469,10 +1592,14 @@ export default function AccountantSettingsRoom({
     const savedActiveTerm = localStorage.getItem(`school_active_term_${tenantKey}`);
     if (savedActiveTerm && savedActiveTerm.trim()) {
       const cleanTerm = savedActiveTerm.trim();
-      setDraft((prev) => ({
-        ...prev,
-        terms: normalizeTermsList(prev.terms, cleanTerm),
-      }));
+      setDraft((prev) => {
+        const nextTerms = normalizeTermsList(prev.terms, cleanTerm);
+        return {
+          ...prev,
+          terms: nextTerms,
+          termsList: nextTerms,
+        };
+      });
     }
     const collectedYears: string[] = [];
     let detectedActiveYear: string | undefined;
@@ -1518,11 +1645,13 @@ export default function AccountantSettingsRoom({
       applySchoolAcademicYears(collectedYears, detectedActiveYear);
     }
   }, [tenantKey, applySchoolAcademicYears]);
+
   useEffect(() => {
     if (isDirtyRef.current) return;
     const resolved = loadInitialRules();
     setDraft(resolved);
   }, [loadInitialRules]);
+
   useEffect(() => {
     loadSchoolStructureFromStorage();
     if (typeof window === "undefined" || !tenantKey) return;
@@ -1541,6 +1670,7 @@ export default function AccountantSettingsRoom({
       window.removeEventListener("storage", handleStorageChange);
     };
   }, [tenantKey, loadSchoolStructureFromStorage]);
+
   useEffect(() => {
     if (!tenantKey) return;
     const unsubSchoolDoc = onSnapshot(
@@ -1583,10 +1713,14 @@ export default function AccountantSettingsRoom({
         const schoolActiveTerm =
           typeof data.activeTerm === "string" ? data.activeTerm.trim() : "";
         if (schoolActiveTerm) {
-          setDraft((prev) => ({
-            ...prev,
-            terms: normalizeTermsList(prev.terms, schoolActiveTerm),
-          }));
+          setDraft((prev) => {
+            const nextTerms = normalizeTermsList(prev.terms, schoolActiveTerm);
+            return {
+              ...prev,
+              terms: nextTerms,
+              termsList: nextTerms,
+            };
+          });
         }
         const extractedYears = extractAcademicYearsFromObject(data);
         if (extractedYears.years.length > 0 || extractedYears.activeYear) {
@@ -1628,12 +1762,14 @@ export default function AccountantSettingsRoom({
       unsubSchoolClasses();
     };
   }, [tenantKey, deletedClassSet, applySchoolAcademicYears]);
+
   const activeLevels = useMemo<LevelOption[]>(() => {
     const enabled = DEFAULT_LEVEL_OPTIONS.filter(
       (opt) => schoolLevels[opt.key]?.enabled
     );
     return enabled.length > 0 ? enabled : [DEFAULT_LEVEL_OPTIONS[1]];
   }, [schoolLevels]);
+
   useEffect(() => {
     const fallback = activeLevels[0]?.key || "primary";
     if (!activeLevels.some((l) => l.key === registerLevel)) {
@@ -1663,6 +1799,7 @@ export default function AccountantSettingsRoom({
     materialLevel,
     inspectMaterialLevel,
   ]);
+
   const getClassesForLevel = useCallback(
     (levelKey: SchoolLevelKey): SchoolClassStreamItem[] => {
       const filtered = schoolClasses.filter(
@@ -1680,6 +1817,7 @@ export default function AccountantSettingsRoom({
     },
     [schoolClasses, deletedClassSet]
   );
+
   const registerLevelClasses = useMemo(
     () => getClassesForLevel(registerLevel),
     [getClassesForLevel, registerLevel]
@@ -1704,6 +1842,7 @@ export default function AccountantSettingsRoom({
     () => getClassesForLevel(inspectMaterialLevel),
     [getClassesForLevel, inspectMaterialLevel]
   );
+
   useEffect(() => {
     setSelectedRegisterClasses([]);
   }, [registerLevel]);
@@ -1716,6 +1855,7 @@ export default function AccountantSettingsRoom({
   useEffect(() => {
     setSelectedMaterialClasses([]);
   }, [materialLevel]);
+
   useEffect(() => {
     if (
       inspectLevelClasses.length > 0 &&
@@ -1728,6 +1868,7 @@ export default function AccountantSettingsRoom({
       setInspectClassName("");
     }
   }, [inspectLevelClasses, inspectClassName]);
+
   useEffect(() => {
     if (
       inspectMaterialLevelClasses.length > 0 &&
@@ -1740,6 +1881,7 @@ export default function AccountantSettingsRoom({
       setInspectMaterialClassName("");
     }
   }, [inspectMaterialLevelClasses, inspectMaterialClassName]);
+
   const toggleClassInSelection = (
     list: string[],
     setList: React.Dispatch<React.SetStateAction<string[]>>,
@@ -1752,6 +1894,7 @@ export default function AccountantSettingsRoom({
         : [...list, upper]
     );
   };
+
   const renderMultiClassPicker = (
     classesList: SchoolClassStreamItem[],
     selected: string[],
@@ -1814,12 +1957,15 @@ export default function AccountantSettingsRoom({
       </div>
     );
   };
+
   const availableTerms = useMemo<string[]>(() => {
     return normalizeTermsList(draft.terms, draft.currentTerm);
   }, [draft.terms, draft.currentTerm]);
+
   const availableAcademicYears = useMemo<string[]>(() => {
     return normalizeStringList(draft.academicYears, draft.currentAcademicYear);
   }, [draft.academicYears, draft.currentAcademicYear]);
+
   const otherSavedPeriods = useMemo(() => {
     const currentKey = makePeriodKey(
       draft.currentAcademicYear,
@@ -1857,6 +2003,7 @@ export default function AccountantSettingsRoom({
     availableAcademicYears,
     availableTerms,
   ]);
+
   const previousTermCandidate = useMemo(() => {
     const idx = availableTerms.findIndex(
       (t) => t.toLowerCase() === draft.currentTerm.trim().toLowerCase()
@@ -1882,6 +2029,7 @@ export default function AccountantSettingsRoom({
     draft.currentAcademicYear,
     otherSavedPeriods,
   ]);
+
   useEffect(() => {
     if (otherSavedPeriods.length === 0) {
       setCopyFromKey("");
@@ -1891,6 +2039,7 @@ export default function AccountantSettingsRoom({
       setCopyFromKey(otherSavedPeriods[0].key);
     }
   }, [otherSavedPeriods, copyFromKey]);
+
   const incomeCategories = useMemo(
     () => draft.categories.filter((c) => c.type === "income"),
     [draft.categories]
@@ -1909,6 +2058,7 @@ export default function AccountantSettingsRoom({
       ),
     [incomeCategories]
   );
+
   useEffect(() => {
     if (incomeCategories.length === 0) {
       setSelectedSourceIdForSub("");
@@ -1921,12 +2071,14 @@ export default function AccountantSettingsRoom({
       setSelectedSourceIdForSub(incomeCategories[0].id);
     }
   }, [incomeCategories, selectedSourceIdForSub]);
+
   const activeIncomeSource = useMemo(
     () =>
       incomeCategories.find((i) => i.id === selectedSourceIdForSub) ||
       incomeCategories[0],
     [incomeCategories, selectedSourceIdForSub]
   );
+
   const subItemsForActiveSource = useMemo(
     () =>
       normalizeSubItems(
@@ -1935,6 +2087,7 @@ export default function AccountantSettingsRoom({
       ),
     [activeIncomeSource]
   );
+
   useEffect(() => {
     if (subItemsForActiveSource.length === 0) {
       setAssignSubId("");
@@ -1944,10 +2097,12 @@ export default function AccountantSettingsRoom({
       setAssignSubId(subItemsForActiveSource[0].id);
     }
   }, [subItemsForActiveSource, assignSubId]);
+
   const chosenAssignSubItem = useMemo(
     () => subItemsForActiveSource.find((s) => s.id === assignSubId),
     [subItemsForActiveSource, assignSubId]
   );
+
   const handleSelectAssignSubItem = (nextSubId: string) => {
     setAssignSubId(nextSubId);
     const subObj = subItemsForActiveSource.find((s) => s.id === nextSubId);
@@ -1967,6 +2122,7 @@ export default function AccountantSettingsRoom({
       setAssignSubAmount("");
     }
   };
+
   const upsertFeeRuleForClass = (
     rulesList: FeeRuleItem[],
     params: {
@@ -2040,6 +2196,7 @@ export default function AccountantSettingsRoom({
     else next.push(record);
     return next;
   };
+
   const openResetWizard = (target: ResetTargetKind) => {
     setResetWizard({
       target,
@@ -2050,6 +2207,7 @@ export default function AccountantSettingsRoom({
       phraseInput: "",
     });
   };
+
   const executeScopedReset = async () => {
     if (!resetWizard) return;
     const cleanTenant = normalizeSchoolKey(tenantKey);
@@ -2169,6 +2327,7 @@ export default function AccountantSettingsRoom({
       setResetting(false);
     }
   };
+
   const handleAddIncomeSource = () => {
     const cleanName = incomeName.trim();
     if (!cleanName) {
@@ -2244,6 +2403,9 @@ export default function AccountantSettingsRoom({
         ...prev,
         categories: nextCats,
         feeRules: nextRules,
+        incomeCategories: nextCats
+          .filter((c) => c.type === "income")
+          .map((c) => c.name),
       };
     });
     setInspectLevel(registerLevel);
@@ -2264,6 +2426,7 @@ export default function AccountantSettingsRoom({
       }.`
     );
   };
+
   const handleSaveEditedIncomeSource = (incId: string) => {
     const clean = editingIncomeName.trim();
     if (!clean) {
@@ -2271,9 +2434,8 @@ export default function AccountantSettingsRoom({
       return;
     }
     const oldCat = draft.categories.find((c) => c.id === incId);
-    markDirtyAndSetDraft((prev) => ({
-      ...prev,
-      categories: prev.categories.map((c) =>
+    markDirtyAndSetDraft((prev) => {
+      const nextCats = prev.categories.map((c) =>
         c.id === incId
           ? {
               ...c,
@@ -2282,29 +2444,37 @@ export default function AccountantSettingsRoom({
               allowAccountantEditAmount: editingIncomeAllowEdit,
             }
           : c
-      ),
-      feeRules: prev.feeRules.map((r) => {
-        const matchesSource =
-          r.incomeSourceId === incId ||
-          (oldCat &&
-            r.incomeSourceName.toLowerCase() === oldCat.name.toLowerCase());
-        if (!matchesSource) return r;
-        return {
-          ...r,
-          incomeSourceName: clean,
-          assignmentMode: r.subItemId
-            ? r.assignmentMode
-            : editingIncomeAssignmentMode,
-          allowAccountantEditAmount: r.subItemId
-            ? r.allowAccountantEditAmount
-            : editingIncomeAllowEdit,
-        };
-      }),
-    }));
+      );
+      return {
+        ...prev,
+        categories: nextCats,
+        incomeCategories: nextCats
+          .filter((c) => c.type === "income")
+          .map((c) => c.name),
+        feeRules: prev.feeRules.map((r) => {
+          const matchesSource =
+            r.incomeSourceId === incId ||
+            (oldCat &&
+              r.incomeSourceName.toLowerCase() === oldCat.name.toLowerCase());
+          if (!matchesSource) return r;
+          return {
+            ...r,
+            incomeSourceName: clean,
+            assignmentMode: r.subItemId
+              ? r.assignmentMode
+              : editingIncomeAssignmentMode,
+            allowAccountantEditAmount: r.subItemId
+              ? r.allowAccountantEditAmount
+              : editingIncomeAllowEdit,
+          };
+        }),
+      };
+    });
     setEditingIncomeId(null);
     setEditingIncomeName("");
     onNotify(`Updated "${clean}".`);
   };
+
   const handleRegisterAndAssignSubItem = () => {
     const targetSource = activeIncomeSource;
     if (!targetSource) {
@@ -2446,6 +2616,7 @@ export default function AccountantSettingsRoom({
       }.`
     );
   };
+
   const handleAssignExistingSubItem = () => {
     const targetSource = activeIncomeSource;
     if (!targetSource || !chosenAssignSubItem) {
@@ -2573,6 +2744,7 @@ export default function AccountantSettingsRoom({
       }.`
     );
   };
+
   const handleSaveEditedRule = (ruleId: string) => {
     if (!editingRuleDraft) return;
     const numeric = Number(editingRuleDraft.amount);
@@ -2599,6 +2771,7 @@ export default function AccountantSettingsRoom({
     setEditingRuleDraft(null);
     onNotify("Updated class item & cost.");
   };
+
   const handleAddStudentMaterial = () => {
     const cleanName = materialName.trim();
     if (!cleanName) {
@@ -2649,6 +2822,7 @@ export default function AccountantSettingsRoom({
       }.`
     );
   };
+
   const handleSaveEditedMaterial = (matId: string) => {
     if (!editingMaterialDraft) return;
     const cleanName = editingMaterialDraft.name.trim();
@@ -2687,6 +2861,7 @@ export default function AccountantSettingsRoom({
     setEditingMaterialDraft(null);
     onNotify(`Updated material "${cleanName}".`);
   };
+
   const handleAddAccount = () => {
     const cleanName = accName.trim();
     if (!cleanName) {
@@ -2708,6 +2883,7 @@ export default function AccountantSettingsRoom({
     setAccOpening("0");
     onNotify(`Added account "${cleanName}".`);
   };
+
   const handleSaveEditedAccount = (accId: string) => {
     if (!editingAccountDraft) return;
     const cleanName = editingAccountDraft.name.trim();
@@ -2733,6 +2909,7 @@ export default function AccountantSettingsRoom({
     setEditingAccountDraft(null);
     onNotify(`Updated account "${cleanName}".`);
   };
+
   const confirmDeleteAction = () => {
     if (!deletePrompt) return;
     const { targetType, id, parentId } = deletePrompt;
@@ -2758,18 +2935,24 @@ export default function AccountantSettingsRoom({
       onNotify("Deleted sub-item.");
     } else if (targetType === "income") {
       const target = draft.categories.find((c) => c.id === id);
-      markDirtyAndSetDraft((prev) => ({
-        ...prev,
-        categories: prev.categories.filter((c) => c.id !== id),
-        feeRules: prev.feeRules.filter(
-          (r) =>
-            !(
-              r.incomeSourceId === id ||
-              (target &&
-                r.incomeSourceName.toLowerCase() === target.name.toLowerCase())
-            )
-        ),
-      }));
+      markDirtyAndSetDraft((prev) => {
+        const nextCats = prev.categories.filter((c) => c.id !== id);
+        return {
+          ...prev,
+          categories: nextCats,
+          incomeCategories: nextCats
+            .filter((c) => c.type === "income")
+            .map((c) => c.name),
+          feeRules: prev.feeRules.filter(
+            (r) =>
+              !(
+                r.incomeSourceId === id ||
+                (target &&
+                  r.incomeSourceName.toLowerCase() === target.name.toLowerCase())
+              )
+          ),
+        };
+      });
       onNotify("Deleted item.");
     } else if (targetType === "studentMaterial") {
       markDirtyAndSetDraft((prev) => ({
@@ -2788,6 +2971,7 @@ export default function AccountantSettingsRoom({
     }
     setDeletePrompt(null);
   };
+
   const openClearCurrentTermPrompt = () => {
     const subItemsCount = draft.categories.reduce(
       (sum, c) => sum + (c.type === "income" ? c.subItems?.length || 0 : 0),
@@ -2802,6 +2986,7 @@ export default function AccountantSettingsRoom({
       subItemsCount,
     });
   };
+
   const openCopyPreviousTermPrompt = () => {
     if (!previousTermCandidate) {
       onNotify("No previous term data found to copy.", true);
@@ -2825,6 +3010,7 @@ export default function AccountantSettingsRoom({
       subItemsCount,
     });
   };
+
   const confirmPeriodAction = () => {
     if (!periodPrompt) return;
     if (periodPrompt.kind === "clearCurrentTerm") {
@@ -2877,6 +3063,7 @@ export default function AccountantSettingsRoom({
           categories: [...copiedIncomes, ...cloneDeep(currentExpenses)],
           feeRules: copiedRules,
           studentMaterials: copiedMaterials,
+          incomeCategories: copiedIncomes.map((c) => c.name),
         };
       });
       onNotify(
@@ -2885,6 +3072,7 @@ export default function AccountantSettingsRoom({
     }
     setPeriodPrompt(null);
   };
+
   const executeSave = useCallback(async () => {
     const cleanKey = normalizeSchoolKey(tenantKey);
     if (!cleanKey) {
@@ -2904,6 +3092,7 @@ export default function AccountantSettingsRoom({
       ? draft.currentTerm
       : parsedTerms[0] || "Term 1";
     const activePeriodKey = makePeriodKey(activeYear, activeTerm);
+
     const sanitizeRulesList = (list: FeeRuleItem[]): FeeRuleItem[] =>
       list.map((r) => {
         const cleaned: FeeRuleItem = {
@@ -2936,6 +3125,7 @@ export default function AccountantSettingsRoom({
         }
         return cleaned;
       });
+
     const sanitizeCatsList = (list: CategoryBudgetItem[]): CategoryBudgetItem[] =>
       list.map((c) => {
         const cleaned: CategoryBudgetItem = {
@@ -2974,6 +3164,7 @@ export default function AccountantSettingsRoom({
         }
         return cleaned;
       });
+
     const sanitizeStockList = (list: StockItemRecord[]): StockItemRecord[] =>
       normalizeStockItems(list).map((s) => ({
         ...s,
@@ -2982,9 +3173,11 @@ export default function AccountantSettingsRoom({
         unitCost: Math.max(0, Number(s.unitCost) || 0),
         updatedAt: s.updatedAt || new Date().toISOString(),
       }));
+
     const sanitizeMaterialsList = (
       list: StudentMaterialRequirement[]
     ): StudentMaterialRequirement[] => normalizeStudentMaterials(list);
+
     const mergedPeriodMap: Record<string, PeriodBillingData> = {};
     const existingMap = draft.periodDataByKey || {};
     Object.entries(existingMap).forEach(([k, val]) => {
@@ -2997,24 +3190,35 @@ export default function AccountantSettingsRoom({
         };
       }
     });
+
     const currentSanitizedCats = sanitizeCatsList(draft.categories);
     const currentSanitizedRules = sanitizeRulesList(draft.feeRules);
     const currentSanitizedStock = sanitizeStockList(draft.stockItems || []);
     const currentSanitizedMaterials = sanitizeMaterialsList(
       draft.studentMaterials || []
     );
+
     mergedPeriodMap[activePeriodKey] = {
       categories: currentSanitizedCats,
       feeRules: currentSanitizedRules,
       stockItems: currentSanitizedStock,
       studentMaterials: currentSanitizedMaterials,
     };
+
     const sanitizedAccounts: AccountItem[] = draft.accounts.map((a) => ({
       id: String(a.id || `acc_${Date.now()}`),
       name: String(a.name || "").trim(),
       accountType: a.accountType || "cash",
       openingBalance: Number(a.openingBalance) || 0,
     }));
+
+    const incomeCats = currentSanitizedCats
+      .filter((c) => c.type === "income")
+      .map((c) => c.name);
+    const expenseCats = currentSanitizedCats
+      .filter((c) => c.type === "expense")
+      .map((c) => c.name);
+
     const normalizedToSave: AccountingRulesConfig = stripUndefinedDeep({
       ...draft,
       schoolId: cleanKey,
@@ -3068,8 +3272,30 @@ export default function AccountantSettingsRoom({
         100,
         Math.max(0, Number(draft.defaultSiblingDiscountPercent) || 0)
       ),
+      termsList: parsedTerms,
+      incomeCategories: incomeCats,
+      expenseCategories: expenseCats,
+      defaultTermFee:
+        typeof draft.defaultTermFee === "number"
+          ? draft.defaultTermFee
+          : Number(draft.defaultFeeTarget) || 0,
+      requireNoteOnAdjustment: Boolean(draft.requireNoteOnAdjustment),
+      autoGenerateReceiptCode:
+        draft.autoGenerateReceiptCode === undefined
+          ? true
+          : Boolean(draft.autoGenerateReceiptCode),
+      receiptPrefix:
+        typeof draft.receiptPrefix === "string" && draft.receiptPrefix.trim()
+          ? draft.receiptPrefix.trim()
+          : "RCP",
+      flagDuplicateReferences:
+        draft.flagDuplicateReferences === undefined
+          ? true
+          : Boolean(draft.flagDuplicateReferences),
+      flagLargeTransactions: Boolean(draft.flagLargeTransactions),
       updatedAt: new Date().toISOString(),
     });
+
     setSaving(true);
     try {
       if (typeof window !== "undefined") {
@@ -3103,10 +3329,12 @@ export default function AccountantSettingsRoom({
       setSaving(false);
     }
   }, [tenantKey, draft, onRulesSaved, onNotify]);
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     await executeSave();
   };
+
   const handleCopyFromPeriod = () => {
     if (!copyFromKey || !draft.periodDataByKey?.[copyFromKey]) return;
     const sourcePeriod = draft.periodDataByKey[copyFromKey];
@@ -3139,12 +3367,14 @@ export default function AccountantSettingsRoom({
         feeRules: copiedRules,
         stockItems: copiedStock,
         studentMaterials: copiedMaterials,
+        incomeCategories: copiedIncomes.map((c) => c.name),
       };
     });
     onNotify(
       `Copied data from ${sourceOption?.label || copyFromKey}. Click Save to persist.`
     );
   };
+
   const activeLevelRulesByClass = useMemo(() => {
     const classNamesInLvl = inspectLevelClasses.map((c) => c.name.toUpperCase());
     const extraClassesFromRules = Array.from(
@@ -3176,6 +3406,7 @@ export default function AccountantSettingsRoom({
       };
     });
   }, [inspectLevelClasses, draft.feeRules, inspectLevel]);
+
   const currentInspectedClassData = useMemo(() => {
     if (activeLevelRulesByClass.length === 0) return null;
     return (
@@ -3184,6 +3415,7 @@ export default function AccountantSettingsRoom({
       ) || activeLevelRulesByClass[0]
     );
   }, [activeLevelRulesByClass, inspectClassName]);
+
   const materialsForInspectedClass = useMemo(() => {
     const targetClsUpper = (
       inspectMaterialClassName ||
@@ -3206,6 +3438,7 @@ export default function AccountantSettingsRoom({
     inspectMaterialClassName,
     inspectMaterialLevelClasses,
   ]);
+
   const totalMaterialsAmountForClass = useMemo(
     () =>
       materialsForInspectedClass.reduce(
@@ -3214,6 +3447,7 @@ export default function AccountantSettingsRoom({
       ),
     [materialsForInspectedClass]
   );
+
   const totalAccountsBalance = useMemo(
     () =>
       draft.accounts.reduce(
@@ -3222,6 +3456,7 @@ export default function AccountantSettingsRoom({
       ),
     [draft.accounts]
   );
+
   const saveButtonLabel = saving
     ? lang === "fr"
       ? "Enregistrement..."
@@ -3229,6 +3464,7 @@ export default function AccountantSettingsRoom({
     : lang === "fr"
     ? "Enregistrer"
     : "Save Settings";
+
   const inputClass =
     "w-full px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:border-emerald-600";
   const labelClass =
@@ -3238,6 +3474,7 @@ export default function AccountantSettingsRoom({
     !incomeCategories.some((c) => (c.subItems?.length || 0) > 0) &&
     (draft.studentMaterials || []).length === 0 &&
     otherSavedPeriods.length > 0;
+
   return (
     <>
       {resetWizard && (

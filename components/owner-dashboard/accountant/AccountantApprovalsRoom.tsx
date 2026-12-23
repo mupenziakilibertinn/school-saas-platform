@@ -20,7 +20,7 @@ import type { FinancialTxRecord } from "./AccountantTransactionsRoom";
 interface AccountantApprovalsRoomProps {
   tenantKey: string;
   rules: AccountingRulesConfig;
-  lang?: AccountantLang;
+  lang?: AccountantLang | "rw";
   actorName?: string;
   onNotify: (msg: string, isError?: boolean) => void;
 }
@@ -176,11 +176,14 @@ export default function AccountantApprovalsRoom({
   const [historySearch, setHistorySearch] = useState<string>("");
 
   const cleanKey = normalizeSchoolKey(tenantKey);
+  const currencyLabel = rules.currencyLabel || "RWF";
+  const approvalThreshold = Number(rules.expenseApprovalThreshold ?? 0);
 
   const t = useCallback(
     (en: string, fr: string, rw: string) => {
-      if (lang === "fr") return fr;
-      if (lang === "rw") return rw;
+      const currentLang = lang as string;
+      if (currentLang === "fr") return fr;
+      if (currentLang === "rw") return rw;
       return en;
     },
     [lang]
@@ -332,9 +335,7 @@ export default function AccountantApprovalsRoom({
         subtitle: `${d.classStream || ""} · ${d.academicYear || ""} · ${
           d.term || ""
         } · ${t("By", "Par", "Byanditswe na")} ${d.requestedBy || "Accountant"}`,
-        detail: `${Number(d.computedAmount || 0).toLocaleString()} ${
-          rules.currencyLabel
-        } (${
+        detail: `${Number(d.computedAmount || 0).toLocaleString()} ${currencyLabel} (${
           d.discountType === "percent" ? `${d.discountValue}%` : "Fixed"
         }) — ${d.reason || "—"}`,
         createdAt: d.createdAt || "",
@@ -352,16 +353,13 @@ export default function AccountantApprovalsRoom({
                 p.requesterName ? `Staff: ${String(p.requesterName)}` : null,
                 p.categoryName ? `Category: ${String(p.categoryName)}` : null,
                 p.amount !== undefined
-                  ? `Amount: ${Number(p.amount || 0).toLocaleString()} ${
-                      rules.currencyLabel
-                    }`
+                  ? `Amount: ${Number(p.amount || 0).toLocaleString()} ${currencyLabel}`
                   : null,
                 p.paymentMethod ? `Method: ${String(p.paymentMethod)}` : null,
               ]
                 .filter(Boolean)
                 .join(" · ")
             : JSON.stringify(p);
-
         return {
           key: `req_${r.id}`,
           id: r.id,
@@ -384,7 +382,7 @@ export default function AccountantApprovalsRoom({
     return [...discQueue, ...reqQueue].sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt)
     );
-  }, [discounts, requests, rules.currencyLabel, groupMeta, t]);
+  }, [discounts, requests, currencyLabel, groupMeta, t]);
 
   const groupedPending = useMemo(() => {
     const order: Exclude<SourceGroupKey, "ALL" | "legacy_tx">[] = [
@@ -423,10 +421,8 @@ export default function AccountantApprovalsRoom({
     [discounts]
   );
 
-  // Unified Term Decision History (All Approved, Rejected, Revoked, Reversed)
   const decisionHistory = useMemo<DecisionHistoryRow[]>(() => {
     const rows: DecisionHistoryRow[] = [];
-
     requests
       .filter((r) => r.status === "approved" || r.status === "rejected")
       .forEach((r) => {
@@ -441,9 +437,7 @@ export default function AccountantApprovalsRoom({
           academicYear: r.academicYear || "",
           term: r.term || "",
           amountLabel:
-            amt > 0
-              ? `${amt.toLocaleString()} ${rules.currencyLabel}`
-              : undefined,
+            amt > 0 ? `${amt.toLocaleString()} ${currencyLabel}` : undefined,
           decision: r.status as "approved" | "rejected",
           reviewedBy: r.reviewedBy || actorName,
           reviewedAt: r.reviewedAt || r.createdAt || "",
@@ -465,9 +459,7 @@ export default function AccountantApprovalsRoom({
           }`,
           academicYear: d.academicYear || "",
           term: d.term || "",
-          amountLabel: `${Number(d.computedAmount || 0).toLocaleString()} ${
-            rules.currencyLabel
-          }`,
+          amountLabel: `${Number(d.computedAmount || 0).toLocaleString()} ${currencyLabel}`,
           decision: d.status as "approved" | "rejected" | "revoked",
           reviewedBy: (isRevoked ? d.revokedBy : d.reviewedBy) || actorName,
           reviewedAt: (isRevoked ? d.revokedAt : d.reviewedAt) || d.createdAt || "",
@@ -486,9 +478,7 @@ export default function AccountantApprovalsRoom({
           title: `${tx.partyName || "—"} · ${tx.category || "—"}`,
           academicYear: "",
           term: tx.term || "",
-          amountLabel: `${Number(tx.amount || 0).toLocaleString()} ${
-            rules.currencyLabel
-          }`,
+          amountLabel: `${Number(tx.amount || 0).toLocaleString()} ${currencyLabel}`,
           decision: tx.approvalStatus as "approved" | "rejected" | "reversed",
           reviewedBy: tx.recordedBy || "—",
           reviewedAt: tx.createdAt || "",
@@ -497,7 +487,7 @@ export default function AccountantApprovalsRoom({
       });
 
     return rows.sort((a, b) => b.reviewedAt.localeCompare(a.reviewedAt));
-  }, [requests, discounts, items, groupMeta, rules.currencyLabel, actorName]);
+  }, [requests, discounts, items, groupMeta, currencyLabel, actorName]);
 
   const historyYearOptions = useMemo(() => {
     const set = new Set<string>();
@@ -588,9 +578,7 @@ export default function AccountantApprovalsRoom({
         studentName: d.studentName || "",
         action: "discount_revoked",
         amount: d.computedAmount,
-        details: `Revoked discount ${Number(d.computedAmount || 0).toLocaleString()} ${
-          rules.currencyLabel
-        } on ${d.itemLabel || d.sourceName} (${reason})`,
+        details: `Revoked discount ${Number(d.computedAmount || 0).toLocaleString()} ${currencyLabel} on ${d.itemLabel || d.sourceName} (${reason})`,
         createdAt: nowIso,
         serverTs: serverTimestamp(),
       }
@@ -687,7 +675,6 @@ export default function AccountantApprovalsRoom({
           },
           { merge: true }
         );
-
         if (
           entry.kind === "request" &&
           entry.request &&
@@ -716,7 +703,6 @@ export default function AccountantApprovalsRoom({
             );
           }
         }
-
         batch.set(doc(collection(db, "audit_logs")), {
           schoolId: tenantKey,
           requestId: entry.id,
@@ -760,9 +746,7 @@ export default function AccountantApprovalsRoom({
             studentName: d.studentName || "",
             action: "discount_approved",
             amount: d.computedAmount,
-            details: `Approved discount ${d.computedAmount.toLocaleString()} ${
-              rules.currencyLabel
-            } on ${d.itemLabel || d.sourceName}`,
+            details: `Approved discount ${d.computedAmount.toLocaleString()} ${currencyLabel} on ${d.itemLabel || d.sourceName}`,
             createdAt: nowIso,
             serverTs: serverTimestamp(),
           }
@@ -936,6 +920,7 @@ export default function AccountantApprovalsRoom({
         });
         await batch.commit();
       }
+
       setReasonDraft((prev) => ({ ...prev, [entry.key]: "" }));
       onNotify(
         t(
@@ -1028,9 +1013,9 @@ export default function AccountantApprovalsRoom({
     <div className="space-y-5">
       <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 font-semibold">
         {t(
-          `Approval threshold: ${rules.expenseApprovalThreshold.toLocaleString()} ${rules.currencyLabel}. Pending items are grouped by source, and all past approvals/rejections are archived below by term.`,
-          `Seuil d'approbation : ${rules.expenseApprovalThreshold.toLocaleString()} ${rules.currencyLabel}. Les demandes sont regroupées par source, avec l'historique complet par trimestre.`,
-          `Umubare wo kwemeza: ${rules.expenseApprovalThreshold.toLocaleString()} ${rules.currencyLabel}. Ibisabwa biri mu matsinda, n'amateka y'ibyemejwe/byanzwe ari munsi.`
+          `Approval threshold: ${approvalThreshold.toLocaleString()} ${currencyLabel}. Pending items are grouped by source, and all past approvals/rejections are archived below by term.`,
+          `Seuil d'approbation : ${approvalThreshold.toLocaleString()} ${currencyLabel}. Les demandes sont regroupées par source, avec l'historique complet par trimestre.`,
+          `Umubare wo kwemeza: ${approvalThreshold.toLocaleString()} ${currencyLabel}. Ibisabwa biri mu matsinda, n'amateka y'ibyemejwe/byanzwe ari munsi.`
         )}
       </div>
 
@@ -1087,7 +1072,6 @@ export default function AccountantApprovalsRoom({
                 {group.replace("_", " ")}
               </span>
             </div>
-
             {entries.length === 0 ? (
               <p className="text-xs text-slate-500 italic">
                 {t(
@@ -1198,7 +1182,7 @@ export default function AccountantApprovalsRoom({
                     </div>
                     <div className="text-[11px] text-slate-500">
                       {Number(d.computedAmount || 0).toLocaleString()}{" "}
-                      {rules.currencyLabel} · {d.academicYear || ""}{" "}
+                      {currencyLabel} · {d.academicYear || ""}{" "}
                       {d.term || ""} · {d.reason || "—"}
                     </div>
                   </div>
@@ -1254,7 +1238,9 @@ export default function AccountantApprovalsRoom({
               onChange={(e) => setHistoryYear(e.target.value)}
               className="border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold bg-slate-50"
             >
-              <option value="ALL">{t("All Years", "Toutes années", "Imyaka yose")}</option>
+              <option value="ALL">
+                {t("All Years", "Toutes années", "Imyaka yose")}
+              </option>
               {historyYearOptions.map((y) => (
                 <option key={y} value={y}>
                   {y}
@@ -1266,7 +1252,9 @@ export default function AccountantApprovalsRoom({
               onChange={(e) => setHistoryTerm(e.target.value)}
               className="border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold bg-slate-50"
             >
-              <option value="ALL">{t("All Terms", "Tous trimestres", "Ibihembwe byose")}</option>
+              <option value="ALL">
+                {t("All Terms", "Tous trimestres", "Ibihembwe byose")}
+              </option>
               {historyTermOptions.map((tr) => (
                 <option key={tr} value={tr}>
                   {tr}
@@ -1278,22 +1266,40 @@ export default function AccountantApprovalsRoom({
               onChange={(e) => setHistoryDecision(e.target.value as DecisionFilter)}
               className="border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold bg-slate-50"
             >
-              <option value="ALL">{t("All Decisions", "Toutes décisions", "Byose")}</option>
-              <option value="approved">{t("Approved", "Approuvé", "Byemejwe")}</option>
-              <option value="rejected">{t("Rejected", "Rejeté", "Byanzwe")}</option>
-              <option value="revoked">{t("Revoked", "Retiré", "Byakuweho")}</option>
-              <option value="reversed">{t("Reversed", "Annulé", "Byasubijwe inyuma")}</option>
+              <option value="ALL">
+                {t("All Decisions", "Toutes décisions", "Byose")}
+              </option>
+              <option value="approved">
+                {t("Approved", "Approuvé", "Byemejwe")}
+              </option>
+              <option value="rejected">
+                {t("Rejected", "Rejeté", "Byanzwe")}
+              </option>
+              <option value="revoked">
+                {t("Revoked", "Retiré", "Byakuweho")}
+              </option>
+              <option value="reversed">
+                {t("Reversed", "Annulé", "Byasubijwe inyuma")}
+              </option>
             </select>
             <select
               value={historySource}
               onChange={(e) => setHistorySource(e.target.value as SourceGroupKey)}
               className="border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold bg-slate-50"
             >
-              <option value="ALL">{t("All Sources", "Toutes sources", "Inkomoko zose")}</option>
-              <option value="expenses_advances">{groupMeta.expenses_advances.label}</option>
+              <option value="ALL">
+                {t("All Sources", "Toutes sources", "Inkomoko zose")}
+              </option>
+              <option value="expenses_advances">
+                {groupMeta.expenses_advances.label}
+              </option>
               <option value="discounts">{groupMeta.discounts.label}</option>
-              <option value="payments_resets">{groupMeta.payments_resets.label}</option>
-              <option value="settings_fees">{groupMeta.settings_fees.label}</option>
+              <option value="payments_resets">
+                {groupMeta.payments_resets.label}
+              </option>
+              <option value="settings_fees">
+                {groupMeta.settings_fees.label}
+              </option>
               <option value="legacy_tx">financial_transactions</option>
             </select>
             <input
@@ -1305,17 +1311,22 @@ export default function AccountantApprovalsRoom({
             />
           </div>
         </div>
-
         <div className="overflow-x-auto border border-slate-200 rounded-xl">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="bg-slate-50 uppercase text-[10px] font-black text-slate-700 border-b">
               <tr>
                 <th className="p-2.5">{t("Decision", "Décision", "Icyemezo")}</th>
-                <th className="p-2.5">{t("Source / Type", "Source / Type", "Inkomoko")}</th>
+                <th className="p-2.5">
+                  {t("Source / Type", "Source / Type", "Inkomoko")}
+                </th>
                 <th className="p-2.5">{t("Item", "Élément", "Icyo bireba")}</th>
-                <th className="p-2.5">{t("Term", "Trimestre", "Igihembwe")}</th>
+                <th className="p-2.5">
+                  {t("Term", "Trimestre", "Igihembwe")}
+                </th>
                 <th className="p-2.5">{t("Amount", "Montant", "Umubare")}</th>
-                <th className="p-2.5">{t("By / Date", "Par / Date", "Uwemeje")}</th>
+                <th className="p-2.5">
+                  {t("By / Date", "Par / Date", "Uwemeje")}
+                </th>
                 <th className="p-2.5">{t("Reason", "Motif", "Impamvu")}</th>
               </tr>
             </thead>
@@ -1345,15 +1356,20 @@ export default function AccountantApprovalsRoom({
                       {row.typeLabel}
                     </div>
                   </td>
-                  <td className="p-2.5 font-bold text-slate-900">{row.title}</td>
+                  <td className="p-2.5 font-bold text-slate-900">
+                    {row.title}
+                  </td>
                   <td className="p-2.5 whitespace-nowrap text-[11px] text-slate-600">
-                    {[row.academicYear, row.term].filter(Boolean).join(" · ") || "—"}
+                    {[row.academicYear, row.term].filter(Boolean).join(" · ") ||
+                      "—"}
                   </td>
                   <td className="p-2.5 whitespace-nowrap font-mono">
                     {row.amountLabel || "—"}
                   </td>
                   <td className="p-2.5 text-[11px] text-slate-600">
-                    <div className="font-bold text-slate-800">{row.reviewedBy}</div>
+                    <div className="font-bold text-slate-800">
+                      {row.reviewedBy}
+                    </div>
                     <div className="text-[10px]">
                       {row.reviewedAt
                         ? new Date(row.reviewedAt).toLocaleString()
@@ -1397,7 +1413,9 @@ export default function AccountantApprovalsRoom({
           <table className="w-full text-left border-collapse text-xs">
             <thead className="bg-slate-50 uppercase text-[10px] font-black text-slate-700 border-b">
               <tr>
-                <th className="p-3">{t("Receipt", "Reçu", "Inyemezabuguzi")}</th>
+                <th className="p-3">
+                  {t("Receipt", "Reçu", "Inyemezabuguzi")}
+                </th>
                 <th className="p-3">
                   {t(
                     "Party / Category",
@@ -1406,7 +1424,9 @@ export default function AccountantApprovalsRoom({
                   )}
                 </th>
                 <th className="p-3">{t("Amount", "Montant", "Umubare")}</th>
-                <th className="p-3">{t("Recorded By", "Par", "Byanditswe na")}</th>
+                <th className="p-3">
+                  {t("Recorded By", "Par", "Byanditswe na")}
+                </th>
                 <th className="p-3">{t("Status", "Statut", "Imiterere")}</th>
                 <th className="p-3">
                   {t("Reason / Note", "Motif / Note", "Impamvu")}
@@ -1431,7 +1451,7 @@ export default function AccountantApprovalsRoom({
                     </div>
                   </td>
                   <td className="p-3 font-black">
-                    {tx.amount.toLocaleString()} {rules.currencyLabel}
+                    {tx.amount.toLocaleString()} {currencyLabel}
                   </td>
                   <td className="p-3 text-[11px]">{tx.recordedBy}</td>
                   <td className="p-3">

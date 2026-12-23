@@ -9,7 +9,6 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import type { AccountantRoomProps } from "@/app/[schoolId]/finance/page";
-
 interface PaymentEditAuditEntry {
   previousAmount: number;
   newAmount: number;
@@ -21,7 +20,6 @@ interface PaymentEditAuditEntry {
   previousMethod?: string;
   newMethod?: string;
 }
-
 interface PaymentInstallment {
   id: string;
   paymentKey: string;
@@ -47,7 +45,6 @@ interface PaymentInstallment {
   quantityDelivered?: number;
   editAudit?: PaymentEditAuditEntry[];
 }
-
 interface StudentRecord {
   id: string;
   name: string;
@@ -57,14 +54,12 @@ interface StudentRecord {
   levelKey: string;
   levelTitle: string;
 }
-
 interface ClassStreamConfig {
   id?: string;
   level: string;
   name: string;
   order?: number;
 }
-
 interface SubItemPriceRule {
   applyMode?: "level" | "class";
   levelKey?: string;
@@ -72,14 +67,12 @@ interface SubItemPriceRule {
   className?: string;
   amount?: number;
 }
-
 interface SourceSubItem {
   id: string;
   name: string;
   defaultAmount: number;
   classPrices: SubItemPriceRule[];
 }
-
 interface MaterialRequirementRule {
   id: string;
   name: string;
@@ -91,7 +84,6 @@ interface MaterialRequirementRule {
   classNames: string[];
   notes?: string;
 }
-
 interface IncomeSourceEntry {
   id: string;
   name: string;
@@ -111,13 +103,11 @@ interface IncomeSourceEntry {
   quantityPerStudent?: number;
   unit?: string;
 }
-
 interface PaymentMethodOption {
   id: string;
   name: string;
   accountType: string;
 }
-
 interface DiscountRequestRecord {
   id: string;
   studentId: string;
@@ -135,7 +125,6 @@ interface DiscountRequestRecord {
   term?: string;
   academicYear?: string;
 }
-
 interface StudentItemLine {
   key: string;
   sourceId: string;
@@ -158,10 +147,8 @@ interface StudentItemLine {
   unit: string;
   unitAmount: number;
 }
-
 type EnrollmentMap = Record<string, Record<string, string[]>>;
 type ClassAssignmentMap = Record<string, string[]>;
-
 const STRICT_NON_STUDENT_KEYWORDS = [
   "grant",
   "grants",
@@ -189,7 +176,6 @@ const STRICT_NON_STUDENT_KEYWORDS = [
   "non student",
   "other non-student",
 ];
-
 const STUDENT_PAYABLE_KEYWORDS = [
   "school fees",
   "fee",
@@ -220,15 +206,12 @@ const STUDENT_PAYABLE_KEYWORDS = [
   "addon",
   "add-on",
 ];
-
 function normalizeSchoolKey(raw: string): string {
   return String(raw || "").trim().toLowerCase().replace(/\s+/g, "");
 }
-
 function normKey(v?: string): string {
   return String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
 }
-
 function makePeriodKey(year: string, term: string): string {
   return `${String(year || "2026-2027").trim().toLowerCase()}__${String(
     term || "Term 1"
@@ -236,7 +219,6 @@ function makePeriodKey(year: string, term: string): string {
     .trim()
     .toLowerCase()}`;
 }
-
 function toDayKey(isoOrDate?: string): string {
   if (!isoOrDate) {
     const now = new Date();
@@ -254,7 +236,6 @@ function toDayKey(isoOrDate?: string): string {
   }
   return String(isoOrDate).slice(0, 10);
 }
-
 function compareStudentAlphabetical(aName: string, bName: string): number {
   const cleanA = String(aName || "").trim();
   const cleanB = String(bName || "").trim();
@@ -274,7 +255,6 @@ function compareStudentAlphabetical(aName: string, bName: string): number {
     sensitivity: "base",
   });
 }
-
 function getClassChronologicalRank(classStream: string): [
   number,
   number,
@@ -324,7 +304,6 @@ function getClassChronologicalRank(classStream: string): [
   }
   return [50, 99, raw];
 }
-
 function compareClassChronological(a: string, b: string): number {
   const [tierA, gradeA, rawA] = getClassChronologicalRank(a);
   const [tierB, gradeB, rawB] = getClassChronologicalRank(b);
@@ -335,7 +314,6 @@ function compareClassChronological(a: string, b: string): number {
     sensitivity: "base",
   });
 }
-
 function isNonStudentSourceName(name: string): boolean {
   const k = normKey(name);
   if (!k) return false;
@@ -345,7 +323,6 @@ function isNonStudentSourceName(name: string): boolean {
     return new RegExp(`\\b${escaped}\\b`, "i").test(k);
   });
 }
-
 function isStudentPayableName(
   name: string,
   explicitStudentFlag?: boolean
@@ -359,7 +336,6 @@ function isStudentPayableName(
     return new RegExp(`\\b${escaped}\\b`, "i").test(k);
   });
 }
-
 function resolveLevelKeyAndTitle(
   rawLevel?: string,
   classStream?: string
@@ -415,7 +391,6 @@ function resolveLevelKeyAndTitle(
     levelOrder: 5,
   };
 }
-
 function parseStudentsFromDocs(
   docs: { id: string; data: Record<string, unknown> }[]
 ): StudentRecord[] {
@@ -441,7 +416,6 @@ function parseStudentsFromDocs(
     })
     .filter((s) => Boolean(s.name));
 }
-
 function normalizeSubItemsList(rawSubItems: unknown): SourceSubItem[] {
   if (!Array.isArray(rawSubItems)) return [];
   return rawSubItems
@@ -471,7 +445,6 @@ function normalizeSubItemsList(rawSubItems: unknown): SourceSubItem[] {
     })
     .filter((x): x is SourceSubItem => Boolean(x));
 }
-
 function detectAssignmentMode(
   raw: Record<string, unknown>,
   name: string
@@ -507,7 +480,6 @@ function detectAssignmentMode(
   }
   return "mandatory";
 }
-
 function getSubItemAmountForStudent(
   subItem: SourceSubItem,
   student: StudentRecord,
@@ -554,7 +526,6 @@ function getSubItemAmountForStudent(
   }
   return Math.max(0, Number(subItem.defaultAmount) || 0);
 }
-
 function getMaterialsForPeriod(
   rules: AccountantRoomProps["rules"],
   firestoreSettingsDocs: Record<string, unknown>[],
@@ -631,7 +602,6 @@ function getMaterialsForPeriod(
   });
   return Array.from(byKey.values());
 }
-
 function buildIncomeSourcesAndFeeRules(
   rules: AccountantRoomProps["rules"],
   firestoreSettingsDocs: Record<string, unknown>[],
@@ -938,7 +908,6 @@ function buildIncomeSourcesAndFeeRules(
   }
   return { sources: results, feeRulesForPeriod: collectedFeeRules };
 }
-
 function getSourceAmountForStudent(
   source: IncomeSourceEntry,
   student: StudentRecord,
@@ -998,7 +967,6 @@ function getSourceAmountForStudent(
   }
   return Math.max(0, Number(source.defaultAmount) || 0);
 }
-
 export default function AccountantIncomeFeesRoom({
   tenantKey,
   mode,
@@ -1052,8 +1020,6 @@ export default function AccountantIncomeFeesRoom({
   >([]);
   const [assignStudentSearch, setAssignStudentSearch] = useState<string>("");
   const [savingAssignment, setSavingAssignment] = useState<boolean>(false);
-
-  // ... (rest of state and effects identical to original)
   const [discountContext, setDiscountContext] = useState<{
     student: StudentRecord;
     sourceId: string;
@@ -1409,6 +1375,12 @@ export default function AccountantIncomeFeesRoom({
         const list: DiscountRequestRecord[] = snap.docs
           .map((d) => {
             const data = (d.data() || {}) as Record<string, unknown>;
+            const discountType: DiscountRequestRecord["discountType"] =
+              data.discountType === "percent" ? "percent" : "amount";
+            const status: DiscountRequestRecord["status"] =
+              data.status === "approved" || data.status === "rejected"
+                ? data.status
+                : "pending";
             return {
               id: d.id,
               studentId: String(data.studentId || ""),
@@ -1416,15 +1388,11 @@ export default function AccountantIncomeFeesRoom({
               sourceName: String(data.sourceName || ""),
               subItemId: String(data.subItemId || ""),
               subItemName: String(data.subItemName || ""),
-              discountType:
-                data.discountType === "percent" ? "percent" : "amount",
+              discountType,
               discountValue: Number(data.discountValue ?? 0) || 0,
               computedAmount: Number(data.computedAmount ?? 0) || 0,
               reason: String(data.reason || ""),
-              status:
-                data.status === "approved" || data.status === "rejected"
-                  ? data.status
-                  : "pending",
+              status,
               requestedBy: String(data.requestedBy || ""),
               createdAt: String(data.createdAt || ""),
               term: String(data.term || ""),
@@ -1463,29 +1431,24 @@ export default function AccountantIncomeFeesRoom({
       ),
     [rules, firestoreSettingsDocs, academicYear, term]
   );
-
   const periodMaterials = useMemo(
     () =>
       getMaterialsForPeriod(rules, firestoreSettingsDocs, academicYear, term),
     [rules, firestoreSettingsDocs, academicYear, term]
   );
-
   const schoolFeesSources = useMemo(
     () => allSources.filter((s) => s.appliesToStudents),
     [allSources]
   );
-
   const accountantAssignedSources = useMemo(
     () =>
       schoolFeesSources.filter((s) => s.assignmentMode === "accountant_assigned"),
     [schoolFeesSources]
   );
-
   const nonStudentSources = useMemo(
     () => allSources.filter((s) => !s.appliesToStudents),
     [allSources]
   );
-
   const activeSourcesList = isFeesMode ? schoolFeesSources : nonStudentSources;
 
   useEffect(() => {
@@ -1607,458 +1570,316 @@ export default function AccountantIncomeFeesRoom({
     },
     [classAssignments, autoAssignedClassesBySource, enrollments]
   );
-
   const activeLevels = useMemo(() => {
-    const map = new Map<
+    const levelMap = new Map<
       string,
       { key: string; title: string; order: number }
     >();
-    activeLevelKeysFromReg.forEach((lk) => {
-      const resolved = resolveLevelKeyAndTitle(lk);
-      if (!map.has(resolved.levelKey)) {
-        map.set(resolved.levelKey, {
-          key: resolved.levelKey,
-          title: resolved.levelTitle,
-          order: resolved.levelOrder,
-        });
-      }
+    const addLevel = (key: string, title: string, order: number) => {
+      if (!key) return;
+      if (!levelMap.has(key)) levelMap.set(key, { key, title, order });
+    };
+    activeLevelKeysFromReg.forEach((rk) => {
+      const resolved = resolveLevelKeyAndTitle(rk);
+      addLevel(resolved.levelKey, resolved.levelTitle, resolved.levelOrder);
     });
     configuredClasses.forEach((c) => {
       const resolved = resolveLevelKeyAndTitle(c.level, c.name);
-      if (!map.has(resolved.levelKey)) {
-        map.set(resolved.levelKey, {
-          key: resolved.levelKey,
-          title: resolved.levelTitle,
-          order: resolved.levelOrder,
-        });
-      }
+      addLevel(resolved.levelKey, resolved.levelTitle, resolved.levelOrder);
     });
     students.forEach((st) => {
       const resolved = resolveLevelKeyAndTitle(st.levelKey, st.classStream);
-      if (!map.has(resolved.levelKey)) {
-        map.set(resolved.levelKey, {
-          key: resolved.levelKey,
-          title: resolved.levelTitle,
-          order: resolved.levelOrder,
-        });
-      }
+      addLevel(resolved.levelKey, resolved.levelTitle, resolved.levelOrder);
     });
-    return Array.from(map.values()).sort((a, b) => {
-      if (a.order !== b.order) return a.order - b.order;
-      return a.title.localeCompare(b.title);
-    });
-  }, [activeLevelKeysFromReg, configuredClasses, students]);
-
-  useEffect(() => {
-    if (
-      selectedLevel !== "ALL" &&
-      !activeLevels.some((l) => l.key === selectedLevel)
-    ) {
-      setSelectedLevel("ALL");
+    if (levelMap.size === 0) {
+      addLevel("primary", "Primary Level", 2);
     }
-  }, [activeLevels, selectedLevel]);
+    return Array.from(levelMap.values()).sort((a, b) => a.order - b.order);
+  }, [activeLevelKeysFromReg, configuredClasses, students]);
 
   const classesByLevel = useMemo(() => {
     const map = new Map<string, string[]>();
+    const addClass = (levelKey: string, className: string) => {
+      const clean = String(className || "").trim();
+      if (!clean) return;
+      const list = map.get(levelKey) || [];
+      if (!list.some((c) => normKey(c) === normKey(clean))) {
+        list.push(clean);
+        list.sort(compareClassChronological);
+        map.set(levelKey, list);
+      }
+    };
     configuredClasses.forEach((c) => {
       const { levelKey } = resolveLevelKeyAndTitle(c.level, c.name);
-      const arr = map.get(levelKey) || [];
-      if (!arr.some((existing) => normKey(existing) === normKey(c.name))) {
-        arr.push(c.name);
-      }
-      map.set(levelKey, arr);
+      addClass(levelKey, c.name);
     });
     students.forEach((st) => {
-      const arr = map.get(st.levelKey) || [];
-      if (
-        !arr.some((existing) => normKey(existing) === normKey(st.classStream))
-      ) {
-        arr.push(st.classStream);
-      }
-      map.set(st.levelKey, arr);
-    });
-    map.forEach((arr, key) => {
-      map.set(key, [...arr].sort(compareClassChronological));
+      addClass(st.levelKey, st.classStream);
     });
     return map;
   }, [configuredClasses, students]);
 
   const allOrderedClasses = useMemo(() => {
-    const all: string[] = [];
-    classesByLevel.forEach((arr) => {
-      arr.forEach((c) => {
-        if (!all.some((ex) => normKey(ex) === normKey(c))) {
-          all.push(c);
-        }
-      });
-    });
-    return all.sort(compareClassChronological);
+    const set = new Set<string>();
+    classesByLevel.forEach((list) => list.forEach((c) => set.add(c)));
+    return Array.from(set).sort(compareClassChronological);
   }, [classesByLevel]);
 
   const classesInFilter = useMemo(() => {
-    if (selectedLevel === "ALL") {
-      return ["ALL", ...allOrderedClasses];
-    }
-    return [
-      "ALL",
-      ...(classesByLevel.get(selectedLevel) || []).sort(
-        compareClassChronological
-      ),
-    ];
-  }, [selectedLevel, classesByLevel, allOrderedClasses]);
+    if (selectedLevel === "ALL") return ["ALL", ...allOrderedClasses];
+    return ["ALL", ...(classesByLevel.get(selectedLevel) || [])];
+  }, [selectedLevel, allOrderedClasses, classesByLevel]);
 
-  useEffect(() => {
-    if (selectedClass !== "ALL" && !classesInFilter.includes(selectedClass)) {
-      setSelectedClass("ALL");
-    }
-  }, [classesInFilter, selectedClass]);
+  const canAccountantEditPayment = useCallback(
+    (payment: PaymentInstallment): boolean => {
+      const currentId = String(accountant?.id || "").trim();
+      const currentName = normKey(accountant?.fullName || "");
+      const ownerId = String(payment.recordedById || "").trim();
+      const ownerName = normKey(payment.recordedBy || "");
+      if (currentId && ownerId) return currentId === ownerId;
+      if (currentName && ownerName) return currentName === ownerName;
+      return true;
+    },
+    [accountant]
+  );
 
   const studentAllPaymentsMap = useMemo(() => {
     const map = new Map<string, PaymentInstallment[]>();
-    const seenPaymentKeys = new Set<string>();
-    const orderedDocs = [
-      ...rawPaymentDocs.map((d) => ({ ...d, col: "feePayments" })),
-      ...rawIncomeDocs.map((d) => ({ ...d, col: "financialTransactions" })),
-    ];
-    orderedDocs.forEach(({ id, data }) => {
+    const seenIds = new Set<string>();
+    const ingestDoc = (id: string, data: Record<string, unknown>) => {
+      if (seenIds.has(id)) return;
       const kind = String(data.kind || data.type || "").toLowerCase();
-      if (kind === "expense" || kind === "expenditure" || kind === "reversal") {
+      if (
+        kind === "expense" ||
+        kind === "expenditure" ||
+        kind === "reversal"
+      ) {
         return;
       }
       const docYear = String(data.academicYear || "").trim();
       const docTerm = String(data.term || "").trim();
       if (docYear && normKey(docYear) !== normKey(academicYear)) return;
       if (docTerm && normKey(docTerm) !== normKey(term)) return;
-      const sid = String(
-        data.studentId || data.learnerId || data.pupilId || ""
-      ).trim();
-      const sCode = normKey(String(data.sdmsCode || data.studentCode || ""));
-      const sName = normKey(String(data.studentName || data.name || ""));
-      const matchedStudent = students.find(
-        (st) =>
-          (sid && normKey(st.id) === normKey(sid)) ||
-          (sCode && st.sdmsCode && normKey(st.sdmsCode) === sCode) ||
-          (sName && normKey(st.name) === sName)
+      const studentId = String(data.studentId || "").trim();
+      if (!studentId) return;
+      const amount = Number(data.amount ?? 0) || 0;
+      if (amount <= 0) return;
+      seenIds.add(id);
+      const paidAt = String(
+        data.paidAt || data.createdAt || new Date().toISOString()
       );
-      if (!matchedStudent) return;
-      const amt = Number(
-        data.amount ?? data.paidAmount ?? data.totalAmount ?? 0
-      );
-      const qtyDeliv = Number(data.quantityDelivered ?? 0) || 0;
-      const isMat = Boolean(data.isMaterial);
-      if ((!Number.isFinite(amt) || amt <= 0) && !(isMat && qtyDeliv > 0)) {
-        return;
-      }
-      const paidAtStr = String(
-        data.paidAt || data.createdAt || data.date || new Date().toISOString()
-      );
-      const srcId = String(
-        data.incomeSourceId || data.feeItemId || data.categoryId || ""
-      ).trim();
-      const srcName = String(
-        data.incomeSourceName || data.feeItemName || data.categoryName || ""
-      ).trim();
-      const subId = String(data.subItemId || "").trim();
-      const subName = String(data.subItemName || "").trim();
-      const explicitPaymentId = String(data.paymentId || id || "").trim();
-      const dedupKey = explicitPaymentId
-        ? `payid:${explicitPaymentId}`
-        : `tx:${matchedStudent.id}|${amt}|${paidAtStr.slice(
-            0,
-            19
-          )}|${normKey(srcName)}|${normKey(subName)}`;
-      if (seenPaymentKeys.has(dedupKey)) return;
-      seenPaymentKeys.add(dedupKey);
       const channel: "cash" | "in_hand" =
-        data.paymentChannel === "in_hand" ? "in_hand" : "cash";
+        data.paymentChannel === "in_hand" ||
+        normKey(String(data.paymentMethod || "")).includes("in hand")
+          ? "in_hand"
+          : "cash";
       const entry: PaymentInstallment = {
-        id: explicitPaymentId || id,
-        paymentKey: dedupKey,
-        amount: Math.max(0, amt),
-        paidAt: paidAtStr,
-        dayKey: String(data.dateKey || toDayKey(paidAtStr)),
-        method: String(data.paymentMethod || data.method || "Cash"),
+        id,
+        paymentKey: String(data.paymentId || id),
+        amount,
+        paidAt,
+        dayKey: String(data.dateKey || toDayKey(paidAt)),
+        method: String(data.paymentMethod || "Cash"),
         channel,
         accountId: String(data.accountId || data.paymentMethodId || ""),
-        reference: String(data.reference || data.receiptNo || ""),
-        recordedBy: String(data.accountantName || data.recordedByName || ""),
-        recordedById: String(data.accountantId || data.recordedById || ""),
+        reference: String(data.reference || ""),
+        recordedBy: String(data.accountantName || ""),
+        recordedById: String(data.accountantId || ""),
         term: docTerm || term,
         academicYear: docYear || academicYear,
-        itemLabel: subName
-          ? `${srcName ? `${srcName} — ` : ""}${subName}`
-          : srcName || String(data.description || "School Fee Payment"),
-        sourceId: srcId,
-        sourceName: srcName,
-        subItemId: subId,
-        subItemName: subName,
-        classStream: matchedStudent.classStream,
-        isMaterial: isMat,
+        itemLabel: String(
+          data.description || data.incomeSourceName || "School Fee Payment"
+        ),
+        sourceId: String(data.incomeSourceId || ""),
+        sourceName: String(data.incomeSourceName || "School Fees"),
+        subItemId: String(data.subItemId || ""),
+        subItemName: String(data.subItemName || ""),
+        classStream: String(data.classStream || ""),
+        isMaterial: Boolean(data.isMaterial),
         materialUnit: String(data.materialUnit || ""),
-        quantityDelivered: qtyDeliv,
+        quantityDelivered: Number(data.quantityDelivered ?? 0) || 0,
         editAudit: Array.isArray(data.editAudit)
           ? (data.editAudit as PaymentEditAuditEntry[])
           : [],
       };
-      const existing = map.get(matchedStudent.id) || [];
-      existing.push(entry);
-      existing.sort((a, b) => b.paidAt.localeCompare(a.paidAt));
-      map.set(matchedStudent.id, existing);
-    });
+      const list = map.get(studentId) || [];
+      list.push(entry);
+      map.set(studentId, list);
+    };
+    rawPaymentDocs.forEach(({ id, data }) => ingestDoc(id, data));
+    rawIncomeDocs.forEach(({ id, data }) => ingestDoc(id, data));
+    map.forEach((list) => list.sort((a, b) => b.paidAt.localeCompare(a.paidAt)));
     return map;
-  }, [rawPaymentDocs, rawIncomeDocs, students, academicYear, term]);
-
-  const canAccountantEditPayment = useCallback(
-    (payment: PaymentInstallment): boolean => {
-      if (!accountant) return false;
-      const currentId = String(accountant.id || "").trim();
-      const ownerId = String(payment.recordedById || "").trim();
-      if (currentId && ownerId) {
-        return normKey(currentId) === normKey(ownerId);
-      }
-      const currentName = normKey(accountant.fullName || "");
-      const ownerName = normKey(payment.recordedBy || "");
-      return Boolean(currentName && ownerName && currentName === ownerName);
-    },
-    [accountant]
-  );
-
-  const getDiscountTotalsForLine = useCallback(
-    (
-      studentId: string,
-      sourceId: string,
-      sourceName: string,
-      subItemId: string | undefined,
-      subItemName: string | undefined,
-      grossExpected: number
-    ): { approved: number; pending: number } => {
-      const relevant = discountRequests.filter((dr) => {
-        if (dr.studentId !== studentId || dr.status === "rejected") return false;
-        const matchSrc =
-          (dr.sourceId && normKey(dr.sourceId) === normKey(sourceId)) ||
-          (dr.sourceName && normKey(dr.sourceName) === normKey(sourceName));
-        if (!matchSrc) return false;
-        if (subItemId || subItemName) {
-          return (
-            (dr.subItemId &&
-              subItemId &&
-              normKey(dr.subItemId) === normKey(subItemId)) ||
-            (dr.subItemName &&
-              subItemName &&
-              normKey(dr.subItemName) === normKey(subItemName))
-          );
-        }
-        return !dr.subItemName;
-      });
-      let approved = 0;
-      let pending = 0;
-      relevant.forEach((dr) => {
-        const amt =
-          dr.discountType === "percent"
-            ? Math.round(
-                (grossExpected * Math.min(100, dr.discountValue)) / 100
-              )
-            : Math.max(0, dr.computedAmount || dr.discountValue);
-        if (dr.status === "approved") approved += amt;
-        if (dr.status === "pending") pending += amt;
-      });
-      return {
-        approved: Math.min(grossExpected, approved),
-        pending: Math.min(grossExpected, pending),
-      };
-    },
-    [discountRequests]
-  );
+  }, [rawPaymentDocs, rawIncomeDocs, academicYear, term]);
 
   const getStudentItemLines = useCallback(
     (student: StudentRecord): StudentItemLine[] => {
-      const targetSources = selectedSingleSource
-        ? [selectedSingleSource]
-        : schoolFeesSources;
-      const payments = studentAllPaymentsMap.get(student.id) || [];
+      const pays = studentAllPaymentsMap.get(student.id) || [];
+      const studentDiscounts = discountRequests.filter(
+        (d) => d.studentId === student.id
+      );
       const lines: StudentItemLine[] = [];
-      targetSources.forEach((src) => {
-        const assigned = isStudentAssignedToSource(src, student);
-        if (src.subItems && src.subItems.length > 0) {
-          src.subItems.forEach((sub) => {
-            const grossExpected = assigned
-              ? getSubItemAmountForStudent(sub, student, feeRulesForPeriod)
-              : 0;
-            const matchingPays = payments.filter((p) => {
-              const matchSub =
-                (p.subItemId && normKey(p.subItemId) === normKey(sub.id)) ||
-                (p.subItemName &&
-                  normKey(p.subItemName) === normKey(sub.name));
-              const matchSrc =
-                (p.sourceId && normKey(p.sourceId) === normKey(src.id)) ||
-                (p.sourceName &&
-                  normKey(p.sourceName) === normKey(src.name));
-              return (
-                matchSub ||
-                (!p.subItemName && matchSrc && src.subItems.length === 1)
-              );
-            });
-            const paid = matchingPays.reduce((s, p) => s + p.amount, 0);
-            const disc = getDiscountTotalsForLine(
-              student.id,
-              src.id,
-              src.name,
-              sub.id,
-              sub.name,
-              grossExpected
-            );
-            const netExpected = Math.max(0, grossExpected - disc.approved);
-            const lineKey = `${src.id}__${sub.id}`;
-            if (assigned || paid > 0) {
-              lines.push({
-                key: lineKey,
-                sourceId: src.id,
-                sourceName: src.name,
-                subItemId: sub.id,
-                subItemName: sub.name,
-                label: `${src.name} — ${sub.name}`,
-                grossExpected,
-                discountApproved: disc.approved,
-                discountPending: disc.pending,
-                expected: netExpected,
-                paid,
-                balance: Math.max(0, netExpected - paid),
-                paymentsCount: matchingPays.length,
-                allowAmountEdit: src.allowAmountEdit,
-                assignmentMode: src.assignmentMode,
-                isMaterial: false,
-                quantityExpected: 0,
-                quantityPaid: 0,
-                unit: "",
-                unitAmount: 0,
-              });
+      const clsUpper = student.classStream.trim().toUpperCase();
+
+      schoolFeesSources.forEach((src) => {
+        if (!isStudentAssignedToSource(src, student)) return;
+        if (selectedSourceId !== "ALL" && src.id !== selectedSourceId) return;
+
+        const addLine = (
+          key: string,
+          subItemId: string | undefined,
+          subItemName: string | undefined,
+          label: string,
+          grossExpected: number,
+          isMaterial: boolean,
+          qtyExpected: number,
+          unit: string,
+          unitAmount: number
+        ) => {
+          const matchingPays = pays.filter((p) => {
+            const sameSrc =
+              (p.sourceId && normKey(p.sourceId) === normKey(src.id)) ||
+              (p.sourceName && normKey(p.sourceName) === normKey(src.name));
+            if (!sameSrc) return false;
+            if (subItemId) {
+              return normKey(p.subItemId || "") === normKey(subItemId);
             }
+            return !p.subItemId;
           });
-        } else {
-          const grossExpected = assigned
-            ? getSourceAmountForStudent(src, student, feeRulesForPeriod)
-            : 0;
-          const matchingPays = payments.filter(
-            (p) =>
-              !p.isMaterial &&
-              ((p.sourceId && normKey(p.sourceId) === normKey(src.id)) ||
-                (p.sourceName && normKey(p.sourceName) === normKey(src.name)))
-          );
           const paid = matchingPays.reduce((s, p) => s + p.amount, 0);
-          const disc = getDiscountTotalsForLine(
-            student.id,
-            src.id,
-            src.name,
-            undefined,
-            undefined,
-            grossExpected
-          );
-          const netExpected = Math.max(0, grossExpected - disc.approved);
-          const lineKey = `${src.id}__main`;
-          if (assigned || paid > 0) {
-            lines.push({
-              key: lineKey,
-              sourceId: src.id,
-              sourceName: src.name,
-              label: src.name,
-              grossExpected,
-              discountApproved: disc.approved,
-              discountPending: disc.pending,
-              expected: netExpected,
-              paid,
-              balance: Math.max(0, netExpected - paid),
-              paymentsCount: matchingPays.length,
-              allowAmountEdit: src.allowAmountEdit,
-              assignmentMode: src.assignmentMode,
-              isMaterial: false,
-              quantityExpected: 0,
-              quantityPaid: 0,
-              unit: "",
-              unitAmount: 0,
-            });
-          }
-        }
-      });
-      if (!selectedSingleSource) {
-        const clsUpper = student.classStream.trim().toUpperCase();
-        periodMaterials.forEach((mat) => {
-          const levelMatch =
-            !mat.levelKey ||
-            normKey(mat.levelKey) === normKey(student.levelKey) ||
-            normKey(mat.levelLabel) === normKey(student.levelTitle);
-          const classMatch =
-            mat.classNames.length === 0 || mat.classNames.includes(clsUpper);
-          if (!levelMatch || !classMatch) return;
-          const qtyExpected = Math.max(1, mat.quantityPerStudent || 1);
-          const grossExpected = Math.max(0, mat.amount || 0);
-          const unitAmount =
-            qtyExpected > 0 ? grossExpected / qtyExpected : grossExpected;
-          const matchingPays = payments.filter(
-            (p) =>
-              p.isMaterial &&
-              ((p.sourceId && normKey(p.sourceId) === normKey(mat.id)) ||
-                normKey(p.sourceName || p.itemLabel || "") ===
-                  normKey(mat.name))
-          );
-          const paid = matchingPays.reduce((sum, p) => {
-            if (p.channel === "in_hand") {
-              const deliveredQty =
-                p.quantityDelivered && p.quantityDelivered > 0
-                  ? p.quantityDelivered
-                  : unitAmount > 0
-                  ? p.amount / unitAmount
-                  : 0;
-              return sum + Math.max(p.amount, deliveredQty * unitAmount);
+          const qtyPaid = isMaterial
+            ? matchingPays.reduce((s, p) => {
+                if (p.quantityDelivered && p.quantityDelivered > 0) {
+                  return s + p.quantityDelivered;
+                }
+                if (unitAmount > 0) return s + p.amount / unitAmount;
+                return s;
+              }, 0)
+            : 0;
+          const matchingDiscs = studentDiscounts.filter((d) => {
+            const sameSrc =
+              (d.sourceId && normKey(d.sourceId) === normKey(src.id)) ||
+              (d.sourceName && normKey(d.sourceName) === normKey(src.name));
+            if (!sameSrc) return false;
+            if (subItemId) {
+              return normKey(d.subItemId || "") === normKey(subItemId);
             }
-            return sum + p.amount;
-          }, 0);
-          const qtyPaid = matchingPays.reduce((sum, p) => {
-            if (p.quantityDelivered && p.quantityDelivered > 0) {
-              return sum + p.quantityDelivered;
-            }
-            return unitAmount > 0 ? sum + p.amount / unitAmount : sum;
-          }, 0);
-          const disc = getDiscountTotalsForLine(
-            student.id,
-            mat.id,
-            mat.name,
-            undefined,
-            undefined,
-            grossExpected
-          );
-          const netExpected = Math.max(0, grossExpected - disc.approved);
+            return !d.subItemId;
+          });
+          const discountApproved = matchingDiscs
+            .filter((d) => d.status === "approved")
+            .reduce((s, d) => s + d.computedAmount, 0);
+          const discountPending = matchingDiscs
+            .filter((d) => d.status === "pending")
+            .reduce((s, d) => s + d.computedAmount, 0);
+          const expected = Math.max(0, grossExpected - discountApproved);
+          const balance = Math.max(0, expected - paid);
           lines.push({
-            key: `mat__${mat.id}`,
-            sourceId: mat.id,
-            sourceName: mat.name,
-            label: mat.name,
+            key,
+            sourceId: src.id,
+            sourceName: src.name,
+            subItemId,
+            subItemName,
+            label,
             grossExpected,
-            discountApproved: disc.approved,
-            discountPending: disc.pending,
-            expected: netExpected,
-            paid: Math.min(netExpected, paid),
-            balance: Math.max(0, netExpected - paid),
+            discountApproved,
+            discountPending,
+            expected,
+            paid,
+            balance,
             paymentsCount: matchingPays.length,
-            allowAmountEdit: false,
-            assignmentMode: "mandatory",
-            isMaterial: true,
+            allowAmountEdit: src.allowAmountEdit,
+            assignmentMode: src.assignmentMode,
+            isMaterial,
             quantityExpected: qtyExpected,
-            quantityPaid: Math.min(qtyExpected, qtyPaid),
-            unit: mat.unit,
+            quantityPaid: qtyPaid,
+            unit,
             unitAmount,
           });
+        };
+
+        if (src.subItems.length > 0) {
+          src.subItems.forEach((sub) => {
+            const amt = getSubItemAmountForStudent(
+              sub,
+              student,
+              feeRulesForPeriod
+            );
+            addLine(
+              `${src.id}__${sub.id}`,
+              sub.id,
+              sub.name,
+              `${src.name} — ${sub.name}`,
+              amt,
+              false,
+              0,
+              "",
+              0
+            );
+          });
+        } else {
+          const amt = getSourceAmountForStudent(src, student, feeRulesForPeriod);
+          addLine(src.id, undefined, undefined, src.name, amt, false, 0, "", 0);
+        }
+      });
+
+      periodMaterials.forEach((mat) => {
+        const levelMatches =
+          !mat.levelKey || normKey(mat.levelKey) === normKey(student.levelKey);
+        const classMatches =
+          !mat.classNames.length ||
+          mat.classNames.some((c) => c.toUpperCase() === clsUpper);
+        if (!levelMatches || !classMatches) return;
+        const qtyExpected = Math.max(1, mat.quantityPerStudent);
+        const grossExpected = Math.max(0, mat.amount * qtyExpected);
+        const matKey = `mat__${mat.id}`;
+        const matchingPays = pays.filter(
+          (p) =>
+            p.isMaterial &&
+            normKey(p.sourceId || p.sourceName || "") ===
+              normKey(mat.id || mat.name)
+        );
+        const paid = matchingPays.reduce((s, p) => s + p.amount, 0);
+        const qtyPaid = matchingPays.reduce((s, p) => {
+          if (p.quantityDelivered && p.quantityDelivered > 0) {
+            return s + p.quantityDelivered;
+          }
+          if (mat.amount > 0) return s + p.amount / mat.amount;
+          return s;
+        }, 0);
+        const expected = grossExpected;
+        lines.push({
+          key: matKey,
+          sourceId: mat.id,
+          sourceName: mat.name,
+          label: mat.name,
+          grossExpected,
+          discountApproved: 0,
+          discountPending: 0,
+          expected,
+          paid,
+          balance: Math.max(0, expected - paid),
+          paymentsCount: matchingPays.length,
+          allowAmountEdit: true,
+          assignmentMode: "mandatory",
+          isMaterial: true,
+          quantityExpected: qtyExpected,
+          quantityPaid: qtyPaid,
+          unit: mat.unit,
+          unitAmount: mat.amount,
         });
-      }
+      });
+
       return lines;
     },
     [
-      selectedSingleSource,
-      schoolFeesSources,
-      periodMaterials,
       studentAllPaymentsMap,
+      discountRequests,
+      schoolFeesSources,
       isStudentAssignedToSource,
+      selectedSourceId,
       feeRulesForPeriod,
-      getDiscountTotalsForLine,
+      periodMaterials,
     ]
   );
 
@@ -2383,7 +2204,6 @@ export default function AccountantIncomeFeesRoom({
     }
   };
 
-  // Discount & payment handlers unchanged
   const openDiscountModal = (student: StudentRecord, line: StudentItemLine) => {
     setDiscountContext({
       student,
@@ -3033,7 +2853,6 @@ export default function AccountantIncomeFeesRoom({
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [rawIncomeDocs, term, academicYear]);
 
-  // Classes in the assignment modal filtered by selected level
   const assignableClassesForModal = useMemo(() => {
     if (assignScopeLevel === "ALL") return allOrderedClasses;
     return classesByLevel.get(assignScopeLevel) || [];
@@ -3860,7 +3679,7 @@ export default function AccountantIncomeFeesRoom({
         </div>
       )}
 
-      {/* MODAL A: Assign Items (Enlarged + Level-Grouped Class Dropdowns) */}
+      {/* MODAL A: Assign Items */}
       {assignModalOpen && assignTargetSource && (
         <div className="fixed inset-0 z-50 bg-slate-950/65 overscroll-contain flex items-center justify-center p-3 sm:p-5">
           <div className="bg-white rounded-2xl border border-indigo-200 max-w-4xl w-full h-[88vh] max-h-[90vh] p-5 space-y-3.5 shadow-2xl min-h-0 flex flex-col">
@@ -3883,8 +3702,6 @@ export default function AccountantIncomeFeesRoom({
                 ✕
               </button>
             </div>
-
-            {/* Item + Level + Class Dropdown Controls */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-indigo-50/80 border border-indigo-200/70 p-3 rounded-xl shrink-0">
               <div className="space-y-1">
                 <label className="block text-[11px] font-black text-indigo-950">
@@ -3918,7 +3735,6 @@ export default function AccountantIncomeFeesRoom({
                   ))}
                 </select>
               </div>
-
               <div className="space-y-1">
                 <label className="block text-[11px] font-black text-indigo-950">
                   {isFr ? "2. Niveau:" : "2. Level:"}
@@ -3941,7 +3757,6 @@ export default function AccountantIncomeFeesRoom({
                   ))}
                 </select>
               </div>
-
               <div className="space-y-1">
                 <label className="block text-[11px] font-black text-indigo-950">
                   {isFr
@@ -4018,8 +3833,6 @@ export default function AccountantIncomeFeesRoom({
                 </div>
               </div>
             </div>
-
-            {/* Students List (Enlarged) */}
             <div className="space-y-2 flex-1 min-h-0 flex flex-col">
               {(() => {
                 const visibleStudents = students
@@ -4156,7 +3969,6 @@ export default function AccountantIncomeFeesRoom({
                 );
               })()}
             </div>
-
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 shrink-0">
               <button
                 type="button"
