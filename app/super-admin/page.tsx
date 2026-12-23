@@ -69,6 +69,23 @@ const SUPER_ADMIN_CUSTOM_PATH_KEY = "super_admin_custom_path";
 const SUPER_ADMIN_AVATAR_KEY = "super_admin_profile_avatar";
 const SUPER_ADMIN_AVATAR_RAW_KEY = "super_admin_profile_avatar_raw";
 const SUPER_ADMIN_DISPLAY_NAME = "MUPENZI Akili Bertin";
+const PRODUCTION_APP_ORIGIN = "https://school-saas-platform-alpha.vercel.app";
+
+function getAppOrigin(originUrl?: string): string {
+  const envUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin;
+  }
+  return originUrl || envUrl || PRODUCTION_APP_ORIGIN;
+}
+
+function getSchoolPortalUrl(
+  slug: string,
+  suffix: "login" | "owner",
+  originUrl?: string
+): string {
+  return `${getAppOrigin(originUrl)}/${slug}/${suffix}`;
+}
 
 function toNameSlug(name: string): string {
   const cleaned = String(name || "school")
@@ -230,6 +247,9 @@ export default function SuperAdminDashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profileAvatarUrl, setProfileAvatarUrl] = useState("");
   const [schools, setSchools] = useState<SchoolTenant[]>([]);
+  const [lastSavedSchool, setLastSavedSchool] = useState<SchoolTenant | null>(
+    null
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [settingsEmail, setSettingsEmail] = useState("");
@@ -260,17 +280,14 @@ export default function SuperAdminDashboard() {
     if (typeof window === "undefined") return;
     setOriginUrl(window.location.origin);
     setPathnameUrl(window.location.pathname || "/super-admin");
-
     const savedKey = localStorage.getItem(SUPER_ADMIN_CUSTOM_PATH_KEY);
     if (savedKey) {
       setPortalAccessKey(savedKey);
     }
-
     const savedAvatar = localStorage.getItem(SUPER_ADMIN_AVATAR_KEY);
     if (savedAvatar) {
       setProfileAvatarUrl(savedAvatar);
     }
-
     let parsedAuth: SuperAdminAuthConfig | null = null;
     try {
       const rawAuth = localStorage.getItem(SUPER_ADMIN_AUTH_KEY);
@@ -287,13 +304,11 @@ export default function SuperAdminDashboard() {
     } catch {
       parsedAuth = null;
     }
-
     setAuthConfig(parsedAuth);
     if (parsedAuth) {
       setSettingsEmail(parsedAuth.email);
       setSettingsPassword(parsedAuth.password);
     }
-
     const sessionActive =
       sessionStorage.getItem(SUPER_ADMIN_SESSION_KEY) === "true";
     if (!parsedAuth) {
@@ -306,8 +321,6 @@ export default function SuperAdminDashboard() {
       setNeedsInitialSetup(false);
       setActiveTab("welcome");
     }
-
-    // Load Firestore superAdmin config if present
     getDoc(doc(db, "config", "superAdmin"))
       .then((snap) => {
         if (snap.exists()) {
@@ -335,12 +348,9 @@ export default function SuperAdminDashboard() {
           }
         }
       })
-      .catch(() => {
-        // Keep local fallback when offline or restricted
-      });
+      .catch(() => {});
   }, []);
 
-  // Listen to Firebase Auth state changes
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       if (firebaseUser) {
@@ -353,13 +363,10 @@ export default function SuperAdminDashboard() {
     return () => unsubscribe();
   }, []);
 
-  // Sync schools collection with Firestore + localStorage fallback/migration
   useEffect(() => {
     if (!mounted || typeof window === "undefined") return;
-
     const deletedSet = getDeletedSchoolKeySet();
     let localInitial: SchoolTenant[] = [];
-
     const saved = localStorage.getItem("super_admin_schools");
     if (saved) {
       try {
@@ -393,15 +400,12 @@ export default function SuperAdminDashboard() {
       ];
       localStorage.setItem("super_admin_schools", JSON.stringify(localInitial));
     }
-
     setSchools(localInitial);
-
     const schoolsCol = collection(db, "schools");
     const unsubscribe = onSnapshot(
       schoolsCol,
       (snapshot) => {
         if (snapshot.empty) {
-          // Seed Firestore with current local schools if Firestore collection is empty
           if (localInitial.length > 0) {
             const batch = writeBatch(db);
             for (const school of localInitial) {
@@ -416,7 +420,6 @@ export default function SuperAdminDashboard() {
           }
           return;
         }
-
         const currentDeletedSet = getDeletedSchoolKeySet();
         const remoteSchools: SchoolTenant[] = snapshot.docs
           .map((d, idx) => normalizeSchoolRecord({ id: d.id, ...d.data() }, idx))
@@ -428,25 +431,19 @@ export default function SuperAdminDashboard() {
             ];
             return !keys.some((k) => currentDeletedSet.has(cleanCompact(k)));
           });
-
         setSchools(remoteSchools);
         localStorage.setItem(
           "super_admin_schools",
           JSON.stringify(remoteSchools)
         );
       },
-      () => {
-        // Fallback already loaded from localStorage
-      }
+      () => {}
     );
-
     return () => unsubscribe();
   }, [mounted]);
 
   const generatedPortalLink = useMemo(() => {
-    const base = `${originUrl || "https://your-domain.com"}${
-      pathnameUrl || "/super-admin"
-    }`;
+    const base = `${getAppOrigin(originUrl)}${pathnameUrl || "/super-admin"}`;
     const cleanKey = portalAccessKey.trim();
     if (!cleanKey) return base;
     const sep = base.includes("?") ? "&" : "?";
@@ -515,7 +512,6 @@ export default function SuperAdminDashboard() {
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError("");
-
     if (!authConfig) {
       setIsAuthenticated(true);
       setNeedsInitialSetup(true);
@@ -528,12 +524,10 @@ export default function SuperAdminDashboard() {
       }
       return;
     }
-
     const emailTrimmed = loginEmail.trim();
     const emailMatches =
       emailTrimmed.toLowerCase() === authConfig.email.trim().toLowerCase();
     const passwordMatches = loginPassword === authConfig.password;
-
     setIsSigningIn(true);
     try {
       await signInWithEmailAndPassword(auth, emailTrimmed, loginPassword);
@@ -545,7 +539,6 @@ export default function SuperAdminDashboard() {
       }
       setLoginPassword("");
     } catch {
-      // Fallback check against saved config if Firebase Auth user hasn't been created yet
       if (emailMatches && passwordMatches) {
         setIsAuthenticated(true);
         setNeedsInitialSetup(false);
@@ -578,21 +571,16 @@ export default function SuperAdminDashboard() {
       setSetupError("Passwords do not match.");
       return;
     }
-
     const nextConfig: SuperAdminAuthConfig = {
       email: cleanEmail,
       password: setupPassword,
       updatedAt: new Date().toISOString(),
     };
-
     try {
       if (setupPassword.length >= 6) {
         await createUserWithEmailAndPassword(auth, cleanEmail, setupPassword);
       }
-    } catch {
-      // If account already exists or Firebase Auth rejects weak password, keep config saved
-    }
-
+    } catch {}
     try {
       await setDoc(
         doc(db, "config", "superAdmin"),
@@ -604,7 +592,6 @@ export default function SuperAdminDashboard() {
         { merge: true }
       );
     } catch {}
-
     setAuthConfig(nextConfig);
     setSettingsEmail(cleanEmail);
     setSettingsPassword(setupPassword);
@@ -680,7 +667,6 @@ export default function SuperAdminDashboard() {
 
   const executeConfirmedAction = async () => {
     if (!pendingAction) return;
-
     if (pendingAction.type === "delete_school" && pendingAction.school) {
       const target = pendingAction.school;
       const keysToBlock = [
@@ -689,7 +675,6 @@ export default function SuperAdminDashboard() {
         ...(Array.isArray(target.aliases) ? target.aliases : []),
       ].filter(Boolean);
       recordDeletedSchoolKeys(keysToBlock);
-
       if (typeof window !== "undefined") {
         const blockedCompacts = new Set(keysToBlock.map((k) => cleanCompact(k)));
         const keysToRemove: string[] = [];
@@ -715,13 +700,14 @@ export default function SuperAdminDashboard() {
           localStorage.removeItem(k);
         }
       }
-
       const updated = schools.filter((s) => s.id !== target.id);
       setSchools(updated);
+      if (lastSavedSchool?.id === target.id) {
+        setLastSavedSchool(null);
+      }
       if (typeof window !== "undefined") {
         localStorage.setItem("super_admin_schools", JSON.stringify(updated));
       }
-
       try {
         const docId = target.tenantCode || target.id;
         await deleteDoc(doc(db, "schools", docId));
@@ -810,6 +796,8 @@ export default function SuperAdminDashboard() {
         schools,
         editingId
       );
+      const loginUrl = getSchoolPortalUrl(generatedSlug, "login", originUrl);
+      const ownerUrl = getSchoolPortalUrl(generatedSlug, "owner", originUrl);
 
       if (editingId) {
         const targetBeforeEdit = schools.find((s) => s.id === editingId);
@@ -821,7 +809,6 @@ export default function SuperAdminDashboard() {
           localStorage.setItem(`school_email_${generatedSlug}`, trimmedEmail);
           localStorage.setItem(`school_phone_${generatedSlug}`, trimmedPhone);
         }
-
         const updatedTenant: SchoolTenant = {
           id: generatedSlug,
           schoolName: trimmedName,
@@ -832,26 +819,32 @@ export default function SuperAdminDashboard() {
           ownerPassword,
           licenseStatus: normalizeLicenseStatus(licenseStatus),
         };
-
         const updated: SchoolTenant[] = schools.map((s) =>
           s.id === editingId ? updatedTenant : s
         );
         setSchools(updated);
+        setLastSavedSchool(updatedTenant);
         if (typeof window !== "undefined") {
           localStorage.setItem("super_admin_schools", JSON.stringify(updated));
         }
-
         try {
-          if (targetBeforeEdit?.tenantCode && targetBeforeEdit.tenantCode !== generatedSlug) {
+          if (
+            targetBeforeEdit?.tenantCode &&
+            targetBeforeEdit.tenantCode !== generatedSlug
+          ) {
             await deleteDoc(doc(db, "schools", targetBeforeEdit.tenantCode));
           }
           await setDoc(
             doc(db, "schools", generatedSlug),
-            { ...updatedTenant, updatedAt: new Date().toISOString() },
+            {
+              ...updatedTenant,
+              loginUrl,
+              ownerUrl,
+              updatedAt: new Date().toISOString(),
+            },
             { merge: true }
           );
         } catch {}
-
         setEditingId(null);
       } else {
         const newTenant: SchoolTenant = {
@@ -871,6 +864,7 @@ export default function SuperAdminDashboard() {
         }
         const updated = [...schools, newTenant];
         setSchools(updated);
+        setLastSavedSchool(newTenant);
         if (typeof window !== "undefined") {
           localStorage.setItem("super_admin_schools", JSON.stringify(updated));
         }
@@ -879,6 +873,8 @@ export default function SuperAdminDashboard() {
             doc(db, "schools", generatedSlug),
             {
               ...newTenant,
+              loginUrl,
+              ownerUrl,
               createdAt: new Date().toISOString(),
               updatedAt: new Date().toISOString(),
             },
@@ -886,7 +882,6 @@ export default function SuperAdminDashboard() {
           );
         } catch {}
       }
-
       setSchoolName("");
       setOwnerEmail("");
       setOwnerPhone("");
@@ -924,7 +919,6 @@ export default function SuperAdminDashboard() {
         "Super Admin credentials and deployment link updated successfully."
       );
     }
-
     closeConfirmationModal();
   };
 
@@ -933,7 +927,11 @@ export default function SuperAdminDashboard() {
       type: "delete_school",
       title: "Permanent School Deletion Warning",
       dangerLevel: "high",
-      targetLabel: `${school.schoolName} (/${school.tenantCode})`,
+      targetLabel: `${school.schoolName} (${getSchoolPortalUrl(
+        school.tenantCode,
+        "login",
+        originUrl
+      )})`,
       requiredTypedPhrase: school.tenantCode,
       school,
       checks: [
@@ -987,20 +985,23 @@ export default function SuperAdminDashboard() {
     const trimmedEmail = ownerEmail.trim();
     const trimmedPhone = ownerPhone.trim();
     if (!trimmedName || !trimmedEmail || !trimmedPhone || !ownerPassword) {
-      setFormNotice("Please fill in School Name, Owner Email, Phone, and Password.");
+      setFormNotice(
+        "Please fill in School Name, Owner Email, Phone, and Password."
+      );
       return;
     }
     const slugPreview = buildUniqueSchoolSlug(trimmedName, schools, editingId);
+    const previewLoginUrl = getSchoolPortalUrl(slugPreview, "login", originUrl);
     openConfirmationModal({
       type: "save_school",
       title: editingId
         ? "Confirm School Tenant Update"
         : "Confirm New School Registration",
       dangerLevel: "normal",
-      targetLabel: `${trimmedName} (/${slugPreview})`,
+      targetLabel: `${trimmedName} (${previewLoginUrl})`,
       requiredTypedPhrase: "CONFIRM",
       checks: [
-        `Check 1: School name "${trimmedName}" and link "/${slugPreview}/login" are accurate.`,
+        `Check 1: School name "${trimmedName}" and link "${previewLoginUrl}" are accurate.`,
         `Check 2: Owner email "${trimmedEmail}" and phone "${trimmedPhone}" are verified.`,
         `Check 3: License status "${licenseStatus}" and owner password are set as intended.`,
       ],
@@ -1062,7 +1063,9 @@ export default function SuperAdminDashboard() {
     setOwnerEmail(school.ownerEmail);
     setOwnerPhone(school.ownerPhone);
     setOwnerPassword(school.ownerPassword);
-    setLicenseStatus(school.licenseStatus === "Frozen" ? "Trial" : school.licenseStatus);
+    setLicenseStatus(
+      school.licenseStatus === "Frozen" ? "Trial" : school.licenseStatus
+    );
     setFormNotice("");
     setActiveTab("register");
     setSidebarOpen(false);
@@ -1077,11 +1080,8 @@ export default function SuperAdminDashboard() {
   };
 
   const handleCopyPath = (school: SchoolTenant, suffix: "login" | "owner") => {
-    const origin =
-      typeof window !== "undefined"
-        ? window.location.origin
-        : "http://localhost:3000";
-    const fullUrl = `${origin}/${school.tenantCode}/${suffix}`;
+    const slug = school.tenantCode || toNameSlug(school.schoolName);
+    const fullUrl = getSchoolPortalUrl(slug, suffix, originUrl);
     copyTextWithFeedback(fullUrl, `${school.id}-${suffix}`);
   };
 
@@ -1181,7 +1181,6 @@ export default function SuperAdminDashboard() {
   const frozenCount = schools.filter(
     (s) => s.licenseStatus === "Frozen"
   ).length;
-
   const filteredSchools = schools.filter((s) => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
@@ -1192,7 +1191,6 @@ export default function SuperAdminDashboard() {
       s.ownerPhone.toLowerCase().includes(q)
     );
   });
-
   const isFinalConfirmReady =
     allCheckboxChecksPassed &&
     typedPhraseMatches &&
@@ -1534,7 +1532,6 @@ export default function SuperAdminDashboard() {
         </div>
       )}
 
-      {/* COMPACT TOP HEADER WITH CLEAR LUMINOUS BIG PROFILE PIC */}
       <header className="sticky top-0 z-20 bg-slate-900/95 backdrop-blur-md border-b border-indigo-400/25 px-5 sm:px-8 py-1.5 shadow-xl">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -1619,7 +1616,6 @@ export default function SuperAdminDashboard() {
                 </button>
               </div>
             </div>
-
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="rounded-3xl bg-slate-900/90 border border-indigo-400/25 p-5 shadow-lg">
                 <p className="text-[11px] font-black uppercase tracking-wider text-slate-400">
@@ -1659,6 +1655,55 @@ export default function SuperAdminDashboard() {
 
         {activeTab === "list" && (
           <section className="space-y-5">
+            {lastSavedSchool && (
+              <div className="rounded-2xl bg-emerald-950/75 border border-emerald-400/45 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="space-y-0.5 min-w-0">
+                  <p className="font-black text-emerald-300">
+                    Active Portal Link Ready: {lastSavedSchool.schoolName}
+                  </p>
+                  <p className="font-mono text-white break-all">
+                    {getSchoolPortalUrl(
+                      lastSavedSchool.tenantCode,
+                      "login",
+                      originUrl
+                    )}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyTextWithFeedback(
+                        getSchoolPortalUrl(
+                          lastSavedSchool.tenantCode,
+                          "login",
+                          originUrl
+                        ),
+                        `saved-${lastSavedSchool.id}`
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black cursor-pointer"
+                  >
+                    {copiedKey === `saved-${lastSavedSchool.id}`
+                      ? "Copied ✓"
+                      : "Copy Full Link"}
+                  </button>
+                  <a
+                    href={getSchoolPortalUrl(
+                      lastSavedSchool.tenantCode,
+                      "login",
+                      originUrl
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold"
+                  >
+                    Open Login
+                  </a>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-900/90 p-4 sm:px-6 rounded-2xl border border-indigo-400/25">
               <div>
                 <h2 className="text-lg font-black text-white">
@@ -1696,6 +1741,16 @@ export default function SuperAdminDashboard() {
                 {filteredSchools.map((school) => {
                   const slug =
                     school.tenantCode || toNameSlug(school.schoolName);
+                  const fullLoginUrl = getSchoolPortalUrl(
+                    slug,
+                    "login",
+                    originUrl
+                  );
+                  const fullOwnerUrl = getSchoolPortalUrl(
+                    slug,
+                    "owner",
+                    originUrl
+                  );
                   return (
                     <article
                       key={school.id}
@@ -1731,10 +1786,12 @@ export default function SuperAdminDashboard() {
                         <div className="rounded-2xl bg-slate-950/90 border border-slate-800 p-3 space-y-2 text-xs font-mono">
                           <div className="flex items-center justify-between gap-2">
                             <a
-                              href={`/${slug}/login`}
+                              href={fullLoginUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
                               className="text-emerald-300 hover:underline truncate font-semibold"
                             >
-                              /{slug}/login
+                              {fullLoginUrl}
                             </a>
                             <button
                               type="button"
@@ -1748,10 +1805,12 @@ export default function SuperAdminDashboard() {
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <a
-                              href={`/${slug}/owner`}
+                              href={fullOwnerUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
                               className="text-amber-300 hover:underline truncate font-semibold"
                             >
-                              /{slug}/owner
+                              {fullOwnerUrl}
                             </a>
                             <button
                               type="button"
@@ -1872,9 +1931,13 @@ export default function SuperAdminDashboard() {
                   className="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:border-amber-300 focus:outline-none"
                 />
                 {schoolName.trim() && (
-                  <p className="text-xs font-mono text-emerald-300 pt-1">
-                    Generated Link: /
-                    {buildUniqueSchoolSlug(schoolName, schools, editingId)}/login
+                  <p className="text-xs font-mono text-emerald-300 pt-1 break-all">
+                    Generated Link:{" "}
+                    {getSchoolPortalUrl(
+                      buildUniqueSchoolSlug(schoolName, schools, editingId),
+                      "login",
+                      originUrl
+                    )}
                   </p>
                 )}
               </div>
