@@ -13,6 +13,7 @@ import {
 import { db } from "@/lib/firebase";
 
 type LevelKey = "nursery" | "primary" | "oLevel" | "aLevel";
+
 interface StaffMember {
   id: string;
   name: string;
@@ -27,6 +28,21 @@ interface StaffMember {
   photoUrl?: string;
   signatureUrl?: string;
 }
+
+interface OtherEmployeeMember {
+  id: string;
+  fullName: string;
+  gender: "Male" | "Female";
+  phone: string;
+  emailOrUsername: string;
+  password: string;
+  role: string;
+  level: string;
+  photoUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 interface BadgeDisplayRules {
   showLogo: boolean;
   showMotto: boolean;
@@ -42,6 +58,7 @@ interface BadgeDisplayRules {
   showStamp: boolean;
   showAcademicYear: boolean;
 }
+
 const DEFAULT_BADGE_RULES: BadgeDisplayRules = {
   showLogo: true,
   showMotto: true,
@@ -57,6 +74,7 @@ const DEFAULT_BADGE_RULES: BadgeDisplayRules = {
   showStamp: true,
   showAcademicYear: true,
 };
+
 interface TeacherSubjectAllocation {
   id: string;
   teacherId: string;
@@ -65,22 +83,26 @@ interface TeacherSubjectAllocation {
   classStream: string;
   subjectName: string;
 }
+
 interface ClassStreamConfig {
   id: string;
   level: LevelKey;
   name: string;
 }
+
 interface SubjectConfig {
   id: string;
   level: LevelKey;
   classStream: string;
   name: string;
 }
+
 interface LevelConfig {
   enabled: boolean;
   language: string;
   midtermsCount: "1" | "2" | "3";
 }
+
 const BADGE_EXECUTIVE_ROLES = [
   "None",
   "Director of Studies (DOS)",
@@ -90,12 +112,23 @@ const BADGE_EXECUTIVE_ROLES = [
   "School Representative",
   "School Owner",
 ];
+
+const DEFAULT_OTHER_ROLES = [
+  "Accountant",
+  "Bursar",
+  "Gatekeeper",
+  "Secretary",
+  "Librarian",
+  "Cleaner",
+];
+
 const LEVEL_METADATA: { key: LevelKey; title: string; badgeColor: string }[] = [
   { key: "nursery", title: "Nursery", badgeColor: "bg-pink-100 text-pink-900 border-pink-300" },
   { key: "primary", title: "Primary", badgeColor: "bg-indigo-100 text-indigo-900 border-indigo-300" },
   { key: "oLevel", title: "O-Level", badgeColor: "bg-amber-100 text-amber-900 border-amber-300" },
   { key: "aLevel", title: "A-Level", badgeColor: "bg-emerald-100 text-emerald-900 border-emerald-300" },
 ];
+
 function formatTeacherName(raw: string): string {
   const parts = raw.trim().split(/\s+/);
   if (parts.length === 0) return "";
@@ -103,11 +136,13 @@ function formatTeacherName(raw: string): string {
   const rest = parts.slice(1).map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase());
   return [firstName, ...rest].join(" ");
 }
+
 function isValidEmail(email: string): boolean {
   const trimmed = email.trim();
   const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
   return emailRegex.test(trimmed);
 }
+
 function polishAndWhitenImage(file: File, callback: (processedBase64: string) => void) {
   const reader = new FileReader();
   reader.onload = (event) => {
@@ -145,6 +180,7 @@ function polishAndWhitenImage(file: File, callback: (processedBase64: string) =>
   };
   reader.readAsDataURL(file);
 }
+
 function polishAndWhitenSignature(file: File, callback: (processedBase64: string) => void) {
   const reader = new FileReader();
   reader.onload = (event) => {
@@ -175,6 +211,7 @@ function polishAndWhitenSignature(file: File, callback: (processedBase64: string
   };
   reader.readAsDataURL(file);
 }
+
 function polishAndWhitenStamp(base64Input: string, callback: (processedBase64: string) => void) {
   if (!base64Input) {
     callback("");
@@ -218,7 +255,11 @@ export default function StaffAssignmentsRoom() {
   const schoolId = (
     decodeURIComponent(String(params?.schoolId || "ngs")).trim() || "ngs"
   ).toLowerCase();
-  const [activeSubRoom, setActiveSubRoom] = useState<"directory" | "workloads" | "badges">("directory");
+
+  const [activeSubRoom, setActiveSubRoom] = useState<
+    "directory" | "workloads" | "badges" | "employees"
+  >("directory");
+
   const [enabledLevels, setEnabledLevels] = useState<Record<LevelKey, LevelConfig>>({
     nursery: { enabled: true, language: "English", midtermsCount: "1" },
     primary: { enabled: true, language: "Kinyarwanda", midtermsCount: "2" },
@@ -242,6 +283,38 @@ export default function StaffAssignmentsRoom() {
   const [globalViewMode, setGlobalViewMode] = useState<"small" | "medium" | "large">("medium");
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [allocations, setAllocations] = useState<TeacherSubjectAllocation[]>([]);
+
+  // Sub-Room 4: Other Employees & Editable Custom School Roles state
+  const [availableEmployeeRoles, setAvailableEmployeeRoles] = useState<string[]>(DEFAULT_OTHER_ROLES);
+  const [newRoleInput, setNewRoleInput] = useState("");
+  const [editingRoleOriginalName, setEditingRoleOriginalName] = useState<string | null>(null);
+  const [editingRoleDraft, setEditingRoleDraft] = useState<string>("");
+  const [deletingRoleName, setDeletingRoleName] = useState<string | null>(null);
+
+  const [otherEmployees, setOtherEmployees] = useState<OtherEmployeeMember[]>([]);
+  const [empFullName, setEmpFullName] = useState("");
+  const [empGender, setEmpGender] = useState<"Male" | "Female">("Male");
+  const [empPhone, setEmpPhone] = useState("07");
+  const [empEmailOrUsername, setEmpEmailOrUsername] = useState("");
+  const [empPassword, setEmpPassword] = useState("123456");
+  const [empRole, setEmpRole] = useState(DEFAULT_OTHER_ROLES[0]);
+  const [empLevel, setEmpLevel] = useState<string>("primary");
+  const [empPhotoUrl, setEmpPhotoUrl] = useState("");
+
+  const [editingEmployeeId, setEditingEmployeeId] = useState<string | null>(null);
+  const [editEmployeeForm, setEditEmployeeForm] = useState<OtherEmployeeMember>({
+    id: "",
+    fullName: "",
+    gender: "Male",
+    phone: "",
+    emailOrUsername: "",
+    password: "",
+    role: "",
+    level: "primary",
+    photoUrl: "",
+  });
+  const [deletingEmployee, setDeletingEmployee] = useState<OtherEmployeeMember | null>(null);
+
   const [newStaffName, setNewStaffName] = useState("");
   const [newStaffGender, setNewStaffGender] = useState<"Male" | "Female">("Male");
   const [newStaffEmail, setNewStaffEmail] = useState("");
@@ -268,6 +341,7 @@ export default function StaffAssignmentsRoom() {
     photoUrl: "",
     signatureUrl: "",
   });
+
   const [selectedTeacherId, setSelectedTeacherId] = useState("");
   const [selectedAllocLevel, setSelectedAllocLevel] = useState<LevelKey>("primary");
   const [selectedAllocClass, setSelectedAllocClass] = useState("");
@@ -278,7 +352,9 @@ export default function StaffAssignmentsRoom() {
   const [badgeViewMode, setBadgeViewMode] = useState<"all" | "single">("all");
   const [focusedBadgeTeacherId, setFocusedBadgeTeacherId] = useState<string>("");
   const [deletingStaff, setDeletingStaff] = useState<StaffMember | null>(null);
-  const [deletingAllocation, setDeletingAllocation] = useState<TeacherSubjectAllocation | null>(null);
+  const [deletingAllocation, setDeletingAllocation] = useState<TeacherSubjectAllocation | null>(
+    null
+  );
   const [successMessage, setSuccessMessage] = useState("");
 
   const persistStaffList = useCallback(
@@ -336,6 +412,58 @@ export default function StaffAssignmentsRoom() {
     [schoolId]
   );
 
+  const persistEmployeeRoles = useCallback(
+    async (nextRoles: string[]) => {
+      setAvailableEmployeeRoles(nextRoles);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(
+          `school_other_employee_roles_${schoolId}`,
+          JSON.stringify(nextRoles)
+        );
+        window.dispatchEvent(new Event("staffAssignmentsUpdated"));
+      }
+      try {
+        await setDoc(
+          doc(db, "schools", schoolId, "settings", "otherEmployeeRoles"),
+          { roles: nextRoles, updatedAt: new Date().toISOString() },
+          { merge: true }
+        );
+      } catch {}
+    },
+    [schoolId]
+  );
+
+  const persistOtherEmployeesList = useCallback(
+    async (nextEmployees: OtherEmployeeMember[], docToUpsert?: OtherEmployeeMember) => {
+      setOtherEmployees(nextEmployees);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(
+          `school_other_employees_${schoolId}`,
+          JSON.stringify(nextEmployees)
+        );
+        window.dispatchEvent(new Event("staffAssignmentsUpdated"));
+      }
+      try {
+        if (docToUpsert) {
+          await setDoc(
+            doc(db, "schools", schoolId, "otherEmployees", docToUpsert.id),
+            docToUpsert,
+            { merge: true }
+          );
+        } else if (nextEmployees.length > 0) {
+          const batch = writeBatch(db);
+          for (const emp of nextEmployees) {
+            batch.set(doc(db, "schools", schoolId, "otherEmployees", emp.id), emp, {
+              merge: true,
+            });
+          }
+          await batch.commit();
+        }
+      } catch {}
+    },
+    [schoolId]
+  );
+
   const syncBadgeSettings = useCallback(
     async (nextTheme: string, nextRules: BadgeDisplayRules) => {
       try {
@@ -360,6 +488,8 @@ export default function StaffAssignmentsRoom() {
     const savedSubjects = localStorage.getItem(`school_subjects_${schoolId}`);
     const savedStaff = localStorage.getItem(`school_staff_directory_${schoolId}`);
     const savedAllocations = localStorage.getItem(`school_teacher_allocations_${schoolId}`);
+    const savedRoles = localStorage.getItem(`school_other_employee_roles_${schoolId}`);
+    const savedEmployees = localStorage.getItem(`school_other_employees_${schoolId}`);
     const savedTheme = localStorage.getItem(`school_system_theme_${schoolId}`);
     const savedViewMode = localStorage.getItem(`school_global_view_mode_${schoolId}`);
     const savedBadgeTheme = localStorage.getItem(`school_badge_theme_${schoolId}`);
@@ -380,6 +510,7 @@ export default function StaffAssignmentsRoom() {
         if (firstEnabled) {
           setNewStaffLevels([firstEnabled.key]);
           setSelectedAllocLevel(firstEnabled.key);
+          setEmpLevel(firstEnabled.key);
         }
       } catch (e) {}
     }
@@ -400,13 +531,11 @@ export default function StaffAssignmentsRoom() {
         if (parsedSubs.length > 0) setSelectedAllocSubject(parsedSubs[0].name);
       } catch (e) {}
     }
+    let parsedStaff: StaffMember[] = [];
     if (savedStaff) {
       try {
-        const parsedStaff = JSON.parse(savedStaff);
+        parsedStaff = JSON.parse(savedStaff);
         setStaffList(parsedStaff);
-        if (parsedStaff.length > 0) {
-          setFocusedBadgeTeacherId((prev) => prev || parsedStaff[0].id);
-        }
       } catch (e) {}
     }
     if (savedAllocations) {
@@ -414,6 +543,43 @@ export default function StaffAssignmentsRoom() {
         setAllocations(JSON.parse(savedAllocations));
       } catch (e) {}
     }
+    if (savedRoles) {
+      try {
+        const r = JSON.parse(savedRoles);
+        if (Array.isArray(r) && r.length > 0) {
+          setAvailableEmployeeRoles(r);
+          setEmpRole((prev) => (r.includes(prev) ? prev : r[0]));
+        }
+      } catch (e) {}
+    }
+    let parsedEmployees: OtherEmployeeMember[] = [];
+    if (savedEmployees) {
+      try {
+        const emp = JSON.parse(savedEmployees);
+        if (Array.isArray(emp)) {
+          parsedEmployees = emp.map((item: any) => ({
+            id: String(item.id || ""),
+            fullName: String(item.fullName || item.name || ""),
+            gender: item.gender === "Female" ? "Female" : "Male",
+            phone: String(item.phone || ""),
+            emailOrUsername: String(item.emailOrUsername || item.email || ""),
+            password: String(item.password || item.passwordOrInviteNote || "123456"),
+            role: String(item.role || "Employee"),
+            level: String(item.level || item.departmentOrNotes || "primary"),
+            photoUrl: item.photoUrl ? String(item.photoUrl) : "",
+            createdAt: item.createdAt ? String(item.createdAt) : "",
+            updatedAt: item.updatedAt ? String(item.updatedAt) : "",
+          }));
+          setOtherEmployees(parsedEmployees);
+        }
+      } catch (e) {}
+    }
+    setFocusedBadgeTeacherId((prev) => {
+      if (prev) return prev;
+      if (parsedStaff.length > 0) return parsedStaff[0].id;
+      if (parsedEmployees.length > 0) return `emp_${parsedEmployees[0].id}`;
+      return "";
+    });
     const sName = localStorage.getItem(`school_name_${schoolId}`) || "New Generation School";
     const sMotto =
       localStorage.getItem(`school_motto_${schoolId}`) || "Excellence and Integrity in Education";
@@ -482,6 +648,21 @@ export default function StaffAssignmentsRoom() {
       })
       .catch(() => {});
 
+    getDoc(doc(db, "schools", schoolId, "settings", "otherEmployeeRoles"))
+      .then((snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (Array.isArray(data.roles) && data.roles.length > 0) {
+          setAvailableEmployeeRoles(data.roles);
+          setEmpRole((prev) => (data.roles.includes(prev) ? prev : data.roles[0]));
+          localStorage.setItem(
+            `school_other_employee_roles_${schoolId}`,
+            JSON.stringify(data.roles)
+          );
+        }
+      })
+      .catch(() => {});
+
     const unsubStaff = onSnapshot(
       collection(db, "schools", schoolId, "staff"),
       (snap) => {
@@ -538,12 +719,39 @@ export default function StaffAssignmentsRoom() {
       () => {}
     );
 
+    const unsubEmployees = onSnapshot(
+      collection(db, "schools", schoolId, "otherEmployees"),
+      (snap) => {
+        if (snap.empty) return;
+        const remoteEmps: OtherEmployeeMember[] = snap.docs.map((d) => {
+          const raw = d.data() as any;
+          return {
+            id: String(raw.id || d.id),
+            fullName: String(raw.fullName || raw.name || ""),
+            gender: raw.gender === "Female" ? "Female" : "Male",
+            phone: String(raw.phone || ""),
+            emailOrUsername: String(raw.emailOrUsername || raw.email || ""),
+            password: String(raw.password || raw.passwordOrInviteNote || "123456"),
+            role: String(raw.role || "Employee"),
+            level: String(raw.level || raw.departmentOrNotes || "primary"),
+            photoUrl: raw.photoUrl ? String(raw.photoUrl) : "",
+            createdAt: raw.createdAt ? String(raw.createdAt) : "",
+            updatedAt: raw.updatedAt ? String(raw.updatedAt) : "",
+          };
+        });
+        setOtherEmployees(remoteEmps);
+        localStorage.setItem(`school_other_employees_${schoolId}`, JSON.stringify(remoteEmps));
+      },
+      () => {}
+    );
+
     return () => {
       window.removeEventListener("schoolSettingsUpdated", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
       window.removeEventListener("focus", handleUpdate);
       unsubStaff();
       unsubAlloc();
+      unsubEmployees();
     };
   }, [loadTenantData, schoolId]);
 
@@ -565,8 +773,19 @@ export default function StaffAssignmentsRoom() {
       else root.style.fontSize = "15px";
     }
   }, [systemTheme, globalViewMode]);
+
   const activeLevelsList = LEVEL_METADATA.filter((lvl) => enabledLevels[lvl.key]?.enabled);
   const availableClassesForNewStaff = classStreams.filter((c) => newStaffLevels.includes(c.level));
+
+  useEffect(() => {
+    if (activeLevelsList.length > 0) {
+      const validKeys = [...activeLevelsList.map((l) => l.key), "all"];
+      if (!validKeys.includes(empLevel)) {
+        setEmpLevel(activeLevelsList[0].key);
+      }
+    }
+  }, [activeLevelsList, empLevel]);
+
   useEffect(() => {
     if (availableClassesForNewStaff.length > 0) {
       if (!availableClassesForNewStaff.some((c) => c.name === newStaffClassStream)) {
@@ -576,6 +795,7 @@ export default function StaffAssignmentsRoom() {
       setNewStaffClassStream("");
     }
   }, [newStaffLevels, classStreams, newStaffClassStream]);
+
   useEffect(() => {
     const classesForLevel = classStreams.filter((c) => c.level === selectedAllocLevel);
     if (classesForLevel.length > 0) {
@@ -586,12 +806,62 @@ export default function StaffAssignmentsRoom() {
       setSelectedAllocClass("");
     }
   }, [selectedAllocLevel, classStreams, selectedAllocClass]);
+
   const subjectsForAllocClass = subjects.filter(
     (s) => s.level === selectedAllocLevel && s.classStream === selectedAllocClass
   );
   const teachersForSelectedLevel = staffList.filter(
     (t) => t.levels && t.levels.includes(selectedAllocLevel)
   );
+
+  const getLevelDisplayTitle = (lvlVal: string) => {
+    if (!lvlVal) return "PRIMARY";
+    if (lvlVal === "all") return "ALL LEVELS";
+    const found = LEVEL_METADATA.find((m) => m.key === lvlVal);
+    return found ? found.title.toUpperCase() : lvlVal.toUpperCase();
+  };
+
+  // Unified list for ID cards: Teachers + Other Employees
+  const allBadgeCards = [
+    ...staffList.map((st) => {
+      const displayRoleOnBadge =
+        st.badgeExtraRole && st.badgeExtraRole !== "None" ? st.badgeExtraRole : st.role;
+      let singleBadgeLevel = "PRIMARY";
+      if (st.role === "Class Teacher" && st.assignedClassStream) {
+        const matchedClass = classStreams.find((c) => c.name === st.assignedClassStream);
+        if (matchedClass) {
+          singleBadgeLevel = matchedClass.level.toUpperCase();
+        } else if (st.levels && st.levels.length > 0) {
+          singleBadgeLevel = st.levels[0].toUpperCase();
+        }
+      } else if (st.levels && st.levels.length > 0) {
+        singleBadgeLevel = st.levels[0].toUpperCase();
+      }
+      return {
+        id: st.id,
+        name: st.name,
+        gender: st.gender,
+        phone: st.phone,
+        email: st.email,
+        roleLabel: displayRoleOnBadge,
+        levelLabel: singleBadgeLevel,
+        photoUrl: st.photoUrl || "",
+        categoryBadge: "STAFF",
+      };
+    }),
+    ...otherEmployees.map((emp) => ({
+      id: `emp_${emp.id}`,
+      name: emp.fullName,
+      gender: emp.gender,
+      phone: emp.phone,
+      email: emp.emailOrUsername,
+      roleLabel: emp.role,
+      levelLabel: getLevelDisplayTitle(emp.level),
+      photoUrl: emp.photoUrl || "",
+      categoryBadge: emp.role.toUpperCase(),
+    })),
+  ];
+
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>, isEdit = false) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -604,6 +874,23 @@ export default function StaffAssignmentsRoom() {
       });
     }
   };
+
+  const handleEmployeePhotoUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    isEdit = false
+  ) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      polishAndWhitenImage(file, (polishedBase64) => {
+        if (isEdit) {
+          setEditEmployeeForm((prev) => ({ ...prev, photoUrl: polishedBase64 }));
+        } else {
+          setEmpPhotoUrl(polishedBase64);
+        }
+      });
+    }
+  };
+
   const handleSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>, isEdit = false) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -616,6 +903,7 @@ export default function StaffAssignmentsRoom() {
       });
     }
   };
+
   const handleSelectTheme = (themeKey: string) => {
     setBadgeTheme(themeKey);
     setShowColorPicker(false);
@@ -626,6 +914,7 @@ export default function StaffAssignmentsRoom() {
     setSuccessMessage("Badge color theme successfully saved!");
     setTimeout(() => setSuccessMessage(""), 3000);
   };
+
   const toggleBadgeRule = (key: keyof BadgeDisplayRules) => {
     setBadgeRules((prev) => {
       const next = { ...prev, [key]: !prev[key] };
@@ -636,6 +925,7 @@ export default function StaffAssignmentsRoom() {
       return next;
     });
   };
+
   const handleToggleNewStaffLevel = (lvlKey: LevelKey) => {
     if (newStaffLevels.includes(lvlKey)) {
       if (newStaffLevels.length > 1) {
@@ -645,6 +935,7 @@ export default function StaffAssignmentsRoom() {
       setNewStaffLevels([...newStaffLevels, lvlKey]);
     }
   };
+
   const handleToggleEditStaffLevel = (lvlKey: LevelKey) => {
     const current = editStaffForm.levels || [];
     if (current.includes(lvlKey)) {
@@ -655,6 +946,7 @@ export default function StaffAssignmentsRoom() {
       setEditStaffForm({ ...editStaffForm, levels: [...current, lvlKey] });
     }
   };
+
   const handleRegisterStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStaffName.trim()) {
@@ -695,7 +987,9 @@ export default function StaffAssignmentsRoom() {
     };
     const updated = [...staffList, newStaff];
     await persistStaffList(updated, newStaff);
-    if (staffList.length === 0) setFocusedBadgeTeacherId(newStaff.id);
+    if (staffList.length === 0 && otherEmployees.length === 0) {
+      setFocusedBadgeTeacherId(newStaff.id);
+    }
     setNewStaffName("");
     setNewStaffEmail("");
     setNewStaffPhone("07");
@@ -705,6 +999,7 @@ export default function StaffAssignmentsRoom() {
     setSuccessMessage(`Successfully registered ${newStaff.name}!`);
     setTimeout(() => setSuccessMessage(""), 4000);
   };
+
   const handleStartEditStaff = (st: StaffMember) => {
     setEditingStaffId(st.id);
     setEditStaffForm({
@@ -714,9 +1009,11 @@ export default function StaffAssignmentsRoom() {
       assignedClassStream: st.assignedClassStream || "",
       badgeExtraRole: st.badgeExtraRole || "None",
       levels: st.levels && st.levels.length > 0 ? st.levels : ["primary"],
+      photoUrl: st.photoUrl || "",
       signatureUrl: st.signatureUrl || "",
     });
   };
+
   const handleSaveEditStaff = async (id: string) => {
     if (!editStaffForm.name.trim()) {
       alert("Staff name cannot be empty.");
@@ -744,6 +1041,186 @@ export default function StaffAssignmentsRoom() {
     setSuccessMessage(`Successfully updated ${formattedName}!`);
     setTimeout(() => setSuccessMessage(""), 4000);
   };
+
+  // Sub-Room 4 Handlers: Editable Custom Roles & Other Employees
+  const handleAddCustomRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newRoleInput.trim();
+    if (!trimmed) {
+      alert("Please type a role name (for example: Gatekeeper, Accountant, Cook).");
+      return;
+    }
+    const exists = availableEmployeeRoles.some(
+      (r) => r.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (exists) {
+      alert(`Role "${trimmed}" already exists in the school roles list.`);
+      return;
+    }
+    const nextRoles = [...availableEmployeeRoles, trimmed];
+    await persistEmployeeRoles(nextRoles);
+    setEmpRole(trimmed);
+    setNewRoleInput("");
+    setSuccessMessage(`Added role "${trimmed}"!`);
+    setTimeout(() => setSuccessMessage(""), 3000);
+  };
+
+  const handleSaveEditedRole = async () => {
+    if (!editingRoleOriginalName) return;
+    const oldName = editingRoleOriginalName;
+    const trimmedNew = editingRoleDraft.trim();
+
+    if (!trimmedNew) {
+      alert("Role name cannot be empty.");
+      return;
+    }
+
+    const duplicate = availableEmployeeRoles.some(
+      (r) => r.toLowerCase() === trimmedNew.toLowerCase() && r !== oldName
+    );
+    if (duplicate) {
+      alert(`Role "${trimmedNew}" already exists.`);
+      return;
+    }
+
+    const nextRoles = availableEmployeeRoles.map((r) => (r === oldName ? trimmedNew : r));
+    await persistEmployeeRoles(nextRoles);
+
+    if (empRole === oldName) {
+      setEmpRole(trimmedNew);
+    }
+    if (editEmployeeForm.role === oldName) {
+      setEditEmployeeForm((prev) => ({ ...prev, role: trimmedNew }));
+    }
+
+    const hasAffectedEmployees = otherEmployees.some((emp) => emp.role === oldName);
+    if (hasAffectedEmployees) {
+      const updatedEmployees = otherEmployees.map((emp) =>
+        emp.role === oldName
+          ? { ...emp, role: trimmedNew, updatedAt: new Date().toISOString() }
+          : emp
+      );
+      await persistOtherEmployeesList(updatedEmployees);
+    }
+
+    setEditingRoleOriginalName(null);
+    setEditingRoleDraft("");
+    setSuccessMessage(`Updated role "${oldName}" to "${trimmedNew}"!`);
+    setTimeout(() => setSuccessMessage(""), 3000);
+  };
+
+  const confirmDeleteRole = async () => {
+    if (!deletingRoleName) return;
+    const roleToRemove = deletingRoleName;
+    const nextRoles = availableEmployeeRoles.filter((r) => r !== roleToRemove);
+    await persistEmployeeRoles(nextRoles);
+    if (empRole === roleToRemove) {
+      setEmpRole(nextRoles[0] || "Employee");
+    }
+    setDeletingRoleName(null);
+    setSuccessMessage(`Removed role "${roleToRemove}" from available roles.`);
+    setTimeout(() => setSuccessMessage(""), 3000);
+  };
+
+  const handleRegisterOtherEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!empFullName.trim()) {
+      alert("Please enter the employee's full name.");
+      return;
+    }
+    const phoneTrimmed = empPhone.trim();
+    if (!phoneTrimmed) {
+      alert("Please enter the employee's phone number.");
+      return;
+    }
+    const loginTrimmed = empEmailOrUsername.trim();
+    if (!loginTrimmed) {
+      alert("Please enter an email or username.");
+      return;
+    }
+    const chosenRole = empRole.trim() || availableEmployeeRoles[0] || "Employee";
+    const chosenLevel = empLevel || activeLevelsList[0]?.key || "primary";
+    const nowIso = new Date().toISOString();
+    const formattedName = formatTeacherName(empFullName);
+    const created: OtherEmployeeMember = {
+      id: `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      fullName: formattedName,
+      gender: empGender,
+      phone: phoneTrimmed,
+      emailOrUsername: loginTrimmed,
+      password: empPassword.trim() || "123456",
+      role: chosenRole,
+      level: chosenLevel,
+      photoUrl: empPhotoUrl,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const nextList = [...otherEmployees, created];
+    await persistOtherEmployeesList(nextList, created);
+    setFocusedBadgeTeacherId((prev) => prev || `emp_${created.id}`);
+    setEmpFullName("");
+    setEmpPhone("07");
+    setEmpEmailOrUsername("");
+    setEmpPassword("123456");
+    setEmpPhotoUrl("");
+    setSuccessMessage(`Successfully registered ${created.fullName} (${created.role})!`);
+    setTimeout(() => setSuccessMessage(""), 4000);
+  };
+
+  const handleStartEditEmployee = (emp: OtherEmployeeMember) => {
+    setEditingEmployeeId(emp.id);
+    setEditEmployeeForm({
+      ...emp,
+      gender: emp.gender || "Male",
+      password: emp.password || "123456",
+      level: emp.level || activeLevelsList[0]?.key || "primary",
+      photoUrl: emp.photoUrl || "",
+    });
+  };
+
+  const handleSaveEditEmployee = async (id: string) => {
+    if (!editEmployeeForm.fullName.trim()) {
+      alert("Employee full name cannot be empty.");
+      return;
+    }
+    if (!editEmployeeForm.role.trim()) {
+      alert("Employee role cannot be empty.");
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const formattedName = formatTeacherName(editEmployeeForm.fullName);
+    const updatedEmp: OtherEmployeeMember = {
+      ...editEmployeeForm,
+      fullName: formattedName,
+      role: editEmployeeForm.role.trim(),
+      level: editEmployeeForm.level || activeLevelsList[0]?.key || "primary",
+      password: editEmployeeForm.password.trim() || "123456",
+      updatedAt: nowIso,
+    };
+    const nextList = otherEmployees.map((item) => (item.id === id ? updatedEmp : item));
+    await persistOtherEmployeesList(nextList, updatedEmp);
+    setEditingEmployeeId(null);
+    setSuccessMessage(`Successfully updated ${updatedEmp.fullName}!`);
+    setTimeout(() => setSuccessMessage(""), 4000);
+  };
+
+  const confirmDeleteEmployee = async () => {
+    if (!deletingEmployee) return;
+    const target = deletingEmployee;
+    const nextList = otherEmployees.filter((item) => item.id !== target.id);
+    setOtherEmployees(nextList);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(`school_other_employees_${schoolId}`, JSON.stringify(nextList));
+      window.dispatchEvent(new Event("staffAssignmentsUpdated"));
+    }
+    try {
+      await deleteDoc(doc(db, "schools", schoolId, "otherEmployees", target.id));
+    } catch {}
+    setDeletingEmployee(null);
+    setSuccessMessage(`Removed ${target.fullName} from Other Employees.`);
+    setTimeout(() => setSuccessMessage(""), 3000);
+  };
+
   const handleAssignSubject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTeacherId || !selectedAllocClass || !selectedAllocSubject) {
@@ -787,6 +1264,7 @@ export default function StaffAssignmentsRoom() {
     setSuccessMessage(`Successfully assigned ${teacherObj.name}!`);
     setTimeout(() => setSuccessMessage(""), 4000);
   };
+
   const confirmDeleteStaff = async () => {
     if (!deletingStaff) return;
     const removedMember = deletingStaff;
@@ -811,6 +1289,7 @@ export default function StaffAssignmentsRoom() {
     } catch {}
     setDeletingStaff(null);
   };
+
   const confirmDeleteAllocation = async () => {
     if (!deletingAllocation) return;
     const targetId = deletingAllocation.id;
@@ -825,15 +1304,26 @@ export default function StaffAssignmentsRoom() {
     } catch {}
     setDeletingAllocation(null);
   };
+
   const handleSaveAll = async () => {
     if (typeof window !== "undefined") {
       localStorage.setItem(`school_staff_directory_${schoolId}`, JSON.stringify(staffList));
       localStorage.setItem(`school_teacher_allocations_${schoolId}`, JSON.stringify(allocations));
+      localStorage.setItem(`school_other_employees_${schoolId}`, JSON.stringify(otherEmployees));
+      localStorage.setItem(
+        `school_other_employee_roles_${schoolId}`,
+        JSON.stringify(availableEmployeeRoles)
+      );
       localStorage.setItem(`school_badge_visibility_${schoolId}`, JSON.stringify(badgeRules));
       window.dispatchEvent(new Event("staffAssignmentsUpdated"));
     }
     try {
       await syncBadgeSettings(badgeTheme, badgeRules);
+      await setDoc(
+        doc(db, "schools", schoolId, "settings", "otherEmployeeRoles"),
+        { roles: availableEmployeeRoles, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
       const batch = writeBatch(db);
       for (const member of staffList) {
         batch.set(doc(db, "schools", schoolId, "staff", member.id), member, { merge: true });
@@ -841,17 +1331,21 @@ export default function StaffAssignmentsRoom() {
       for (const item of allocations) {
         batch.set(doc(db, "schools", schoolId, "allocations", item.id), item, { merge: true });
       }
+      for (const emp of otherEmployees) {
+        batch.set(doc(db, "schools", schoolId, "otherEmployees", emp.id), emp, { merge: true });
+      }
       await batch.commit();
     } catch {}
     setSuccessMessage("All changes successfully saved!");
     setTimeout(() => setSuccessMessage(""), 4000);
   };
+
   const handlePrintAllBadges = () => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) return;
-    const cardsHtml = staffList
-      .map((member) => {
-        const el = document.getElementById(`horizontal-badge-${member.id}`);
+    const cardsHtml = allBadgeCards
+      .map((card) => {
+        const el = document.getElementById(`horizontal-badge-${card.id}`);
         return el ? `<div style="margin: 20px; page-break-inside: avoid;">${el.outerHTML}</div>` : "";
       })
       .join("");
@@ -877,6 +1371,7 @@ export default function StaffAssignmentsRoom() {
     `);
     printWindow.document.close();
   };
+
   const handlePrintSingleBadge = (memberId: string) => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) return;
@@ -903,6 +1398,7 @@ export default function StaffAssignmentsRoom() {
     `);
     printWindow.document.close();
   };
+
   const badgeThemes: Record<string, { header: string; accent: string; bgCard: string }> = {
     emerald: {
       header: "bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 text-white",
@@ -1006,6 +1502,7 @@ export default function StaffAssignmentsRoom() {
     },
   };
   const currentTheme = badgeThemes[badgeTheme] || badgeThemes["emerald"];
+
   return (
     <div
       className={`w-full max-w-7xl mx-auto px-2 sm:px-4 space-y-6 animate-fadeIn pb-16 overflow-x-hidden transition-colors duration-300 ${
@@ -1042,12 +1539,15 @@ export default function StaffAssignmentsRoom() {
           </div>
         </div>
       )}
+
       {deletingAllocation && (
         <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-red-50 border-4 border-red-600 p-6 rounded-2xl max-w-md w-full shadow-2xl space-y-4 text-slate-900">
             <div className="flex items-center space-x-3 text-red-700">
               <span className="text-2xl">⚠️</span>
-              <h3 className="text-sm font-black uppercase tracking-wide">Revoke Subject Assignment</h3>
+              <h3 className="text-sm font-black uppercase tracking-wide">
+                Revoke Subject Assignment
+              </h3>
             </div>
             <p className="text-xs font-bold text-slate-800">
               Remove {deletingAllocation.teacherName} from {deletingAllocation.subjectName} in{" "}
@@ -1072,6 +1572,77 @@ export default function StaffAssignmentsRoom() {
           </div>
         </div>
       )}
+
+      {/* DELETE ALERT FOR OTHER EMPLOYEE */}
+      {deletingEmployee && (
+        <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-red-50 border-4 border-red-600 p-6 rounded-2xl max-w-md w-full shadow-2xl space-y-4 text-slate-900">
+            <div className="flex items-center space-x-3 text-red-700">
+              <span className="text-2xl">⚠️</span>
+              <h3 className="text-sm font-black uppercase tracking-wide">
+                Delete Employee Record
+              </h3>
+            </div>
+            <p className="text-xs font-bold text-slate-800 leading-relaxed">
+              You are about to permanently delete{" "}
+              <span className="underline text-red-700">{deletingEmployee.fullName}</span> (Role:{" "}
+              <span className="text-red-700">{deletingEmployee.role}</span>). Their profile,
+              password, and printable ID card entry will be removed.
+            </p>
+            <div className="flex space-x-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeletingEmployee(null)}
+                className="flex-1 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteEmployee}
+                className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl cursor-pointer"
+              >
+                Yes, Delete Employee
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE ALERT FOR CUSTOM ROLE */}
+      {deletingRoleName && (
+        <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-red-50 border-4 border-red-600 p-6 rounded-2xl max-w-md w-full shadow-2xl space-y-4 text-slate-900">
+            <div className="flex items-center space-x-3 text-red-700">
+              <span className="text-2xl">⚠️</span>
+              <h3 className="text-sm font-black uppercase tracking-wide">Remove School Role</h3>
+            </div>
+            <p className="text-xs font-bold text-slate-800 leading-relaxed">
+              You are about to remove the role{" "}
+              <span className="underline text-red-700">{deletingRoleName}</span> from the
+              available roles list. Existing employees already assigned this role will keep their
+              current role label.
+            </p>
+            <div className="flex space-x-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeletingRoleName(null)}
+                className="flex-1 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteRole}
+                className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl cursor-pointer"
+              >
+                Yes, Delete Role
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="bg-gradient-to-r from-blue-900 via-indigo-950 to-slate-900 text-white p-4 sm:p-6 rounded-2xl border-2 border-blue-400 shadow-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <span className="text-amber-300 font-extrabold text-[10px] uppercase tracking-widest bg-amber-500/20 px-2.5 py-1 rounded border border-amber-500/40">
@@ -1081,7 +1652,8 @@ export default function StaffAssignmentsRoom() {
             Staff Directory &amp; Workloads
           </h2>
           <p className="text-xs text-slate-300 mt-0.5">
-            Manage teachers, class assignments, signatures, and horizontal ID badges.
+            Manage teachers, class assignments, signatures, other employees, and horizontal ID
+            badges.
           </p>
         </div>
         <div className="flex items-center space-x-2 w-full sm:w-auto justify-end">
@@ -1099,7 +1671,9 @@ export default function StaffAssignmentsRoom() {
           </button>
         </div>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+
+      {/* 4 SUB-ROOMS */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
           onClick={() => setActiveSubRoom("directory")}
@@ -1121,6 +1695,7 @@ export default function StaffAssignmentsRoom() {
             <span className="text-xs sm:text-sm font-black">Staff Directory</span>
           </div>
         </button>
+
         <button
           type="button"
           onClick={() => setActiveSubRoom("workloads")}
@@ -1142,6 +1717,7 @@ export default function StaffAssignmentsRoom() {
             <span className="text-xs sm:text-sm font-black">Teacher Workloads</span>
           </div>
         </button>
+
         <button
           type="button"
           onClick={() => setActiveSubRoom("badges")}
@@ -1163,7 +1739,31 @@ export default function StaffAssignmentsRoom() {
             <span className="text-xs sm:text-sm font-black">Printable ID Cards</span>
           </div>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubRoom("employees")}
+          className={`p-4 rounded-2xl border-2 text-left font-black transition flex items-center space-x-3 cursor-pointer shadow-sm ${
+            activeSubRoom === "employees"
+              ? "bg-blue-950 text-white border-blue-900 shadow-md"
+              : systemTheme === "dark"
+              ? "bg-slate-900 text-slate-200 border-slate-700"
+              : "bg-white text-slate-800 border-blue-300 hover:bg-blue-50/50"
+          }`}
+        >
+          <span className="text-xl p-2.5 bg-emerald-500/20 rounded-xl border border-emerald-400/30">
+            🧑‍💼
+          </span>
+          <div>
+            <span className="text-[9px] uppercase tracking-widest opacity-80 block">
+              Sub-Room 4
+            </span>
+            <span className="text-xs sm:text-sm font-black">Other Employees</span>
+          </div>
+        </button>
       </div>
+
+      {/* SUB-ROOM 1: STAFF DIRECTORY */}
       {activeSubRoom === "directory" && (
         <div
           className={`p-4 sm:p-6 rounded-2xl border-2 shadow-xl space-y-6 animate-fadeIn ${
@@ -1436,6 +2036,7 @@ export default function StaffAssignmentsRoom() {
               </button>
             </div>
           </form>
+
           <div className="space-y-4">
             <h4
               className={`text-xs font-black uppercase tracking-wide ${
@@ -1472,6 +2073,42 @@ export default function StaffAssignmentsRoom() {
                     >
                       {isEditing ? (
                         <div className="space-y-3 text-xs">
+                          <div>
+                            <label className="block font-bold text-[10px] mb-1">
+                              Teacher Profile Photo:
+                            </label>
+                            <div className="flex items-center gap-2.5">
+                              {editStaffForm.photoUrl ? (
+                                <img
+                                  src={editStaffForm.photoUrl}
+                                  alt="Teacher profile"
+                                  className="w-11 h-11 rounded-full object-cover border-2 border-blue-900 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-11 h-11 rounded-full bg-blue-900 text-amber-300 flex items-center justify-center font-bold text-xs shrink-0">
+                                  {editStaffForm.name.substring(0, 2).toUpperCase() || "ST"}
+                                </div>
+                              )}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handlePhotoUpload(e, true)}
+                                className="w-full text-[11px] text-slate-400 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[10px] file:font-bold file:bg-blue-900 file:text-white cursor-pointer"
+                              />
+                              {editStaffForm.photoUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditStaffForm({ ...editStaffForm, photoUrl: "" })
+                                  }
+                                  className="px-2 py-1 bg-red-100 text-red-700 rounded text-[10px] font-bold cursor-pointer shrink-0"
+                                >
+                                  Remove Photo
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
                           <div>
                             <label className="block font-bold text-[10px]">Name:</label>
                             <input
@@ -1806,6 +2443,8 @@ export default function StaffAssignmentsRoom() {
           </div>
         </div>
       )}
+
+      {/* SUB-ROOM 2: TEACHER WORKLOADS */}
       {activeSubRoom === "workloads" && (
         <div
           className={`p-4 sm:p-6 rounded-2xl border-2 shadow-xl space-y-6 animate-fadeIn ${
@@ -2087,6 +2726,8 @@ export default function StaffAssignmentsRoom() {
           </div>
         </div>
       )}
+
+      {/* SUB-ROOM 3: PRINTABLE ID CARDS (EQUAL SQUARE PHOTO FRAME) */}
       {activeSubRoom === "badges" && (
         <div
           className={`p-4 sm:p-6 rounded-2xl border-2 shadow-xl space-y-6 animate-fadeIn ${
@@ -2112,7 +2753,7 @@ export default function StaffAssignmentsRoom() {
                     : "text-slate-700 hover:bg-slate-200"
                 }`}
               >
-                👥 View All Cards Grid
+                👥 View All Cards Grid ({allBadgeCards.length})
               </button>
               <button
                 type="button"
@@ -2223,9 +2864,9 @@ export default function StaffAssignmentsRoom() {
               {(
                 [
                   { key: "showStamp", label: "Stamp" },
-                  { key: "showPhone", label: "Teacher Phone" },
-                  { key: "showStaffEmail", label: "Teacher Email" },
-                  { key: "showPhoto", label: "Teacher Photo" },
+                  { key: "showPhone", label: "Staff Phone" },
+                  { key: "showStaffEmail", label: "Staff Email" },
+                  { key: "showPhoto", label: "Staff Photo" },
                   { key: "showPosition", label: "Position / Role" },
                   { key: "showLevel", label: "Level" },
                   { key: "showGender", label: "Gender" },
@@ -2263,6 +2904,7 @@ export default function StaffAssignmentsRoom() {
               })}
             </div>
           </div>
+
           {badgeViewMode === "single" && (
             <div
               className={`p-6 rounded-2xl border-2 shadow-sm space-y-6 flex flex-col items-center ${
@@ -2278,7 +2920,7 @@ export default function StaffAssignmentsRoom() {
                     : "bg-blue-50 border-blue-200"
                 }`}
               >
-                <label className="text-xs font-black uppercase">Select Teacher to Focus:</label>
+                <label className="text-xs font-black uppercase">Select Staff Member:</label>
                 <select
                   value={focusedBadgeTeacherId}
                   onChange={(e) => setFocusedBadgeTeacherId(e.target.value)}
@@ -2288,37 +2930,20 @@ export default function StaffAssignmentsRoom() {
                       : "bg-white border-blue-400 text-slate-900"
                   }`}
                 >
-                  {staffList.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.role})
+                  {allBadgeCards.map((card) => (
+                    <option key={card.id} value={card.id}>
+                      {card.name} ({card.roleLabel})
                     </option>
                   ))}
                 </select>
               </div>
-              {staffList.length === 0 ? (
-                <div className="text-xs text-slate-400 font-bold">No teachers registered yet.</div>
+              {allBadgeCards.length === 0 ? (
+                <div className="text-xs text-slate-400 font-bold">No staff registered yet.</div>
               ) : (
                 (() => {
                   const member =
-                    staffList.find((s) => s.id === focusedBadgeTeacherId) || staffList[0];
+                    allBadgeCards.find((s) => s.id === focusedBadgeTeacherId) || allBadgeCards[0];
                   if (!member) return null;
-                  const displayRoleOnBadge =
-                    member.badgeExtraRole && member.badgeExtraRole !== "None"
-                      ? member.badgeExtraRole
-                      : member.role;
-                  let singleBadgeLevel = "PRIMARY";
-                  if (member.role === "Class Teacher" && member.assignedClassStream) {
-                    const matchedClass = classStreams.find(
-                      (c) => c.name === member.assignedClassStream
-                    );
-                    if (matchedClass) {
-                      singleBadgeLevel = matchedClass.level.toUpperCase();
-                    } else if (member.levels && member.levels.length > 0) {
-                      singleBadgeLevel = member.levels[0].toUpperCase();
-                    }
-                  } else if (member.levels && member.levels.length > 0) {
-                    singleBadgeLevel = member.levels[0].toUpperCase();
-                  }
                   return (
                     <div className="flex flex-col items-center space-y-5">
                       <div
@@ -2382,15 +3007,15 @@ export default function StaffAssignmentsRoom() {
                         </div>
                         <div className="px-5 py-3 flex items-center space-x-5 relative z-10 bg-white/95">
                           {badgeRules.showPhoto && (
-                            <div className="w-22 h-22 rounded-full border-4 border-slate-300 shadow-sm overflow-hidden bg-white flex-shrink-0 flex items-center justify-center">
+                            <div className="w-24 h-24 aspect-square p-1 bg-white border-2 border-slate-300 shadow-sm overflow-hidden flex-shrink-0 flex items-center justify-center">
                               {member.photoUrl ? (
                                 <img
                                   src={member.photoUrl}
                                   alt=""
-                                  className="w-full h-full object-cover bg-white"
+                                  className="w-full h-full aspect-square object-cover bg-white"
                                 />
                               ) : (
-                                <div className="font-black text-lg text-slate-400 bg-white">
+                                <div className="w-full h-full aspect-square bg-slate-50 flex items-center justify-center font-black text-lg text-slate-400">
                                   {member.name.substring(0, 2).toUpperCase()}
                                 </div>
                               )}
@@ -2412,7 +3037,7 @@ export default function StaffAssignmentsRoom() {
                                   <span className="truncate">
                                     Position :{" "}
                                     <span className="font-extrabold text-emerald-950 uppercase">
-                                      {displayRoleOnBadge}
+                                      {member.roleLabel}
                                     </span>
                                   </span>
                                 </div>
@@ -2425,7 +3050,7 @@ export default function StaffAssignmentsRoom() {
                                   <span className="truncate">
                                     LEVEL :{" "}
                                     <span className="font-extrabold text-indigo-950 uppercase">
-                                      {singleBadgeLevel}
+                                      {member.levelLabel}
                                     </span>
                                   </span>
                                 </div>
@@ -2470,7 +3095,7 @@ export default function StaffAssignmentsRoom() {
                           className={`w-full h-[40px] ${currentTheme.header} px-5 flex items-center justify-between relative z-10`}
                         >
                           <div className="px-3 py-1 bg-amber-400 text-slate-950 font-black text-[9px] uppercase rounded tracking-wider shadow">
-                            STAFF ID
+                            {member.categoryBadge || "STAFF ID"}
                           </div>
                           {badgeRules.showAcademicYear && (
                             <div
@@ -2494,9 +3119,10 @@ export default function StaffAssignmentsRoom() {
               )}
             </div>
           )}
+
           {badgeViewMode === "all" && (
             <div>
-              {staffList.length === 0 ? (
+              {allBadgeCards.length === 0 ? (
                 <div
                   className={`p-8 rounded-2xl border-2 border-dashed text-center font-bold text-xs ${
                     systemTheme === "dark"
@@ -2504,204 +3130,831 @@ export default function StaffAssignmentsRoom() {
                       : "bg-white border-blue-300 text-slate-400"
                   }`}
                 >
-                  No staff members found. Please register staff in Sub-Room 1 first.
+                  No staff members found. Please register staff in Sub-Room 1 or Sub-Room 4 first.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
-                  {staffList.map((member) => {
-                    const displayRoleOnBadge =
-                      member.badgeExtraRole && member.badgeExtraRole !== "None"
-                        ? member.badgeExtraRole
-                        : member.role;
-                    let singleBadgeLevel = "PRIMARY";
-                    if (member.role === "Class Teacher" && member.assignedClassStream) {
-                      const matchedClass = classStreams.find(
-                        (c) => c.name === member.assignedClassStream
-                      );
-                      if (matchedClass) {
-                        singleBadgeLevel = matchedClass.level.toUpperCase();
-                      } else if (member.levels && member.levels.length > 0) {
-                        singleBadgeLevel = member.levels[0].toUpperCase();
-                      }
-                    } else if (member.levels && member.levels.length > 0) {
-                      singleBadgeLevel = member.levels[0].toUpperCase();
-                    }
-                    return (
-                      <div key={member.id} className="flex flex-col items-center space-y-2.5">
+                  {allBadgeCards.map((member) => (
+                    <div key={member.id} className="flex flex-col items-center space-y-2.5">
+                      <div
+                        id={`horizontal-badge-${member.id}`}
+                        className={`w-full max-w-[440px] h-[275px] rounded-2xl shadow-xl border-2 ${currentTheme.bgCard} overflow-hidden relative flex flex-col justify-between font-sans select-none text-slate-900`}
+                      >
+                        {badgeRules.showStamp && schoolSettings.stampUrl && (
+                          <div className="absolute right-0 top-[100px] bottom-[36px] w-[210px] flex items-center justify-end pointer-events-none z-20 overflow-hidden opacity-35 pr-1">
+                            <img
+                              src={schoolSettings.stampUrl}
+                              alt="Stamp Seal"
+                              className="w-[185px] h-[185px] object-contain rounded-full border border-blue-900/10 shadow-sm bg-white transform rotate-[-10deg]"
+                            />
+                          </div>
+                        )}
                         <div
-                          id={`horizontal-badge-${member.id}`}
-                          className={`w-full max-w-[440px] h-[275px] rounded-2xl shadow-xl border-2 ${currentTheme.bgCard} overflow-hidden relative flex flex-col justify-between font-sans select-none text-slate-900`}
+                          className={`relative w-full h-[100px] ${currentTheme.header} px-4 pt-3 pb-2 flex justify-between items-start overflow-hidden`}
                         >
-                          {badgeRules.showStamp && schoolSettings.stampUrl && (
-                            <div className="absolute right-0 top-[100px] bottom-[36px] w-[210px] flex items-center justify-end pointer-events-none z-20 overflow-hidden opacity-35 pr-1">
-                              <img
-                                src={schoolSettings.stampUrl}
-                                alt="Stamp Seal"
-                                className="w-[185px] h-[185px] object-contain rounded-full border border-blue-900/10 shadow-sm bg-white transform rotate-[-10deg]"
-                              />
+                          <div className="absolute -bottom-6 right-0 w-52 h-12 bg-amber-400 rounded-full opacity-90 transform rotate-[-6deg]" />
+                          <div className="flex items-center space-x-3.5 relative z-10 w-full">
+                            {badgeRules.showLogo &&
+                              (schoolSettings.logoUrl ? (
+                                <img
+                                  src={schoolSettings.logoUrl}
+                                  alt=""
+                                  className="w-16 h-16 rounded-full object-cover bg-white p-0.5 border-2 border-white shadow-xl flex-shrink-0"
+                                />
+                              ) : (
+                                <div className="w-16 h-16 rounded-full bg-white text-blue-950 font-black text-xs flex items-center justify-center shadow-xl flex-shrink-0">
+                                  LOGO
+                                </div>
+                              ))}
+                            <div className="min-w-0 flex-1">
+                              <h4 className="text-sm sm:text-base font-black tracking-wider uppercase text-white truncate drop-shadow">
+                                {schoolSettings.name}
+                              </h4>
+                              {badgeRules.showMotto && (
+                                <p
+                                  className={`text-[8.5px] sm:text-[9.5px] font-extrabold ${currentTheme.accent} tracking-wide uppercase mt-0.5 leading-snug break-words line-clamp-2`}
+                                >
+                                  {schoolSettings.motto}
+                                </p>
+                              )}
+                              {badgeRules.showSlogan && schoolSettings.slogan && (
+                                <p className="text-[8px] font-semibold text-amber-200 italic tracking-wide truncate">
+                                  &ldquo;{schoolSettings.slogan}&rdquo;
+                                </p>
+                              )}
+                              {badgeRules.showSchoolEmail && (
+                                <p className="text-[9px] font-mono text-amber-300 mt-0.5 truncate">
+                                  ✉️ {schoolSettings.email}
+                                </p>
+                              )}
+                              {badgeRules.showLocation && (
+                                <p className="text-[9px] font-mono text-slate-100 mt-0.5 truncate">
+                                  📍 {schoolSettings.location}
+                                </p>
+                              )}
                             </div>
-                          )}
-                          <div
-                            className={`relative w-full h-[100px] ${currentTheme.header} px-4 pt-3 pb-2 flex justify-between items-start overflow-hidden`}
-                          >
-                            <div className="absolute -bottom-6 right-0 w-52 h-12 bg-amber-400 rounded-full opacity-90 transform rotate-[-6deg]" />
-                            <div className="flex items-center space-x-3.5 relative z-10 w-full">
-                              {badgeRules.showLogo &&
-                                (schoolSettings.logoUrl ? (
-                                  <img
-                                    src={schoolSettings.logoUrl}
-                                    alt=""
-                                    className="w-16 h-16 rounded-full object-cover bg-white p-0.5 border-2 border-white shadow-xl flex-shrink-0"
-                                  />
-                                ) : (
-                                  <div className="w-16 h-16 rounded-full bg-white text-blue-950 font-black text-xs flex items-center justify-center shadow-xl flex-shrink-0">
-                                    LOGO
-                                  </div>
-                                ))}
-                              <div className="min-w-0 flex-1">
-                                <h4 className="text-sm sm:text-base font-black tracking-wider uppercase text-white truncate drop-shadow">
-                                  {schoolSettings.name}
-                                </h4>
-                                {badgeRules.showMotto && (
-                                  <p
-                                    className={`text-[8.5px] sm:text-[9.5px] font-extrabold ${currentTheme.accent} tracking-wide uppercase mt-0.5 leading-snug break-words line-clamp-2`}
-                                  >
-                                    {schoolSettings.motto}
-                                  </p>
-                                )}
-                                {badgeRules.showSlogan && schoolSettings.slogan && (
-                                  <p className="text-[8px] font-semibold text-amber-200 italic tracking-wide truncate">
-                                    &ldquo;{schoolSettings.slogan}&rdquo;
-                                  </p>
-                                )}
-                                {badgeRules.showSchoolEmail && (
-                                  <p className="text-[9px] font-mono text-amber-300 mt-0.5 truncate">
-                                    ✉️ {schoolSettings.email}
-                                  </p>
-                                )}
-                                {badgeRules.showLocation && (
-                                  <p className="text-[9px] font-mono text-slate-100 mt-0.5 truncate">
-                                    📍 {schoolSettings.location}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="px-4 py-2 flex items-center space-x-4 relative z-10 bg-white/95">
-                            {badgeRules.showPhoto && (
-                              <div className="w-18 h-18 rounded-full border-3 border-slate-300 shadow-sm overflow-hidden bg-white flex-shrink-0 flex items-center justify-center">
-                                {member.photoUrl ? (
-                                  <img
-                                    src={member.photoUrl}
-                                    alt=""
-                                    className="w-full h-full object-cover bg-white"
-                                  />
-                                ) : (
-                                  <div className="font-black text-sm text-slate-400 bg-white">
-                                    {member.name.substring(0, 2).toUpperCase()}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                            <div className="flex-1 space-y-1 min-w-0">
-                              <div>
-                                <h3 className="text-xs font-black text-slate-900 leading-tight truncate">
-                                  {member.name}
-                                </h3>
-                                <div className="w-full h-[2px] bg-emerald-700 mt-0.5" />
-                              </div>
-                              <div className="space-y-0.5 text-[9px] font-bold text-slate-800">
-                                {badgeRules.showPosition && (
-                                  <div className="flex items-center space-x-1 truncate">
-                                    <span className="w-3 h-3 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center text-[7px] flex-shrink-0">
-                                      👤
-                                    </span>
-                                    <span className="truncate">
-                                      Position :{" "}
-                                      <span className="font-extrabold text-emerald-950 uppercase">
-                                        {displayRoleOnBadge}
-                                      </span>
-                                    </span>
-                                  </div>
-                                )}
-                                {badgeRules.showLevel && (
-                                  <div className="flex items-center space-x-1 truncate">
-                                    <span className="w-3 h-3 rounded-full bg-indigo-100 text-indigo-800 flex items-center justify-center text-[7px] flex-shrink-0">
-                                      🏷️
-                                    </span>
-                                    <span className="truncate">
-                                      LEVEL :{" "}
-                                      <span className="font-extrabold text-indigo-950 uppercase">
-                                        {singleBadgeLevel}
-                                      </span>
-                                    </span>
-                                  </div>
-                                )}
-                                {badgeRules.showGender && (
-                                  <div className="flex items-center space-x-1 truncate">
-                                    <span className="w-3 h-3 rounded-full bg-pink-100 text-pink-800 flex items-center justify-center text-[7px] flex-shrink-0">
-                                      ⚧️
-                                    </span>
-                                    <span className="truncate">
-                                      Gender :{" "}
-                                      <span className="font-extrabold text-slate-900 uppercase">
-                                        {member.gender}
-                                      </span>
-                                    </span>
-                                  </div>
-                                )}
-                                {badgeRules.showPhone && (
-                                  <div className="flex items-center space-x-1 truncate">
-                                    <span className="w-3 h-3 rounded-full bg-blue-100 text-blue-800 flex items-center justify-center text-[7px] flex-shrink-0">
-                                      📞
-                                    </span>
-                                    <span className="font-mono text-[9px] truncate">
-                                      {member.phone}
-                                    </span>
-                                  </div>
-                                )}
-                                {badgeRules.showStaffEmail && (
-                                  <div className="flex items-center space-x-1 truncate">
-                                    <span className="w-3 h-3 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center text-[7px] flex-shrink-0">
-                                      ✉️
-                                    </span>
-                                    <span className="font-mono text-[8px] text-slate-600 truncate">
-                                      {member.email}
-                                    </span>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          <div
-                            className={`w-full h-[36px] ${currentTheme.header} px-4 flex items-center justify-between relative z-10`}
-                          >
-                            <div className="px-2 py-0.5 bg-amber-400 text-slate-950 font-black text-[8px] uppercase rounded tracking-wider shadow">
-                              STAFF ID
-                            </div>
-                            {badgeRules.showAcademicYear && (
-                              <div
-                                className={`text-[8px] font-mono ${currentTheme.accent} uppercase tracking-wider text-right`}
-                              >
-                                ACADEMIC YEAR: {schoolSettings.academicYear || "2026-2027"}
-                              </div>
-                            )}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handlePrintSingleBadge(member.id)}
-                          className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl shadow transition cursor-pointer border border-slate-700 inline-flex items-center space-x-1"
+                        <div className="px-4 py-2 flex items-center space-x-4 relative z-10 bg-white/95">
+                          {badgeRules.showPhoto && (
+                            <div className="w-20 h-20 aspect-square p-1 bg-white border-2 border-slate-300 shadow-sm overflow-hidden flex-shrink-0 flex items-center justify-center">
+                              {member.photoUrl ? (
+                                <img
+                                  src={member.photoUrl}
+                                  alt=""
+                                  className="w-full h-full aspect-square object-cover bg-white"
+                                />
+                              ) : (
+                                <div className="w-full h-full aspect-square bg-slate-50 flex items-center justify-center font-black text-sm text-slate-400">
+                                  {member.name.substring(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <div className="flex-1 space-y-1 min-w-0">
+                            <div>
+                              <h3 className="text-xs font-black text-slate-900 leading-tight truncate">
+                                {member.name}
+                              </h3>
+                              <div className="w-full h-[2px] bg-emerald-700 mt-0.5" />
+                            </div>
+                            <div className="space-y-0.5 text-[9px] font-bold text-slate-800">
+                              {badgeRules.showPosition && (
+                                <div className="flex items-center space-x-1 truncate">
+                                  <span className="w-3 h-3 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center text-[7px] flex-shrink-0">
+                                    👤
+                                  </span>
+                                  <span className="truncate">
+                                    Position :{" "}
+                                    <span className="font-extrabold text-emerald-950 uppercase">
+                                      {member.roleLabel}
+                                    </span>
+                                  </span>
+                                </div>
+                              )}
+                              {badgeRules.showLevel && (
+                                <div className="flex items-center space-x-1 truncate">
+                                  <span className="w-3 h-3 rounded-full bg-indigo-100 text-indigo-800 flex items-center justify-center text-[7px] flex-shrink-0">
+                                    🏷️
+                                  </span>
+                                  <span className="truncate">
+                                    LEVEL :{" "}
+                                    <span className="font-extrabold text-indigo-950 uppercase">
+                                      {member.levelLabel}
+                                    </span>
+                                  </span>
+                                </div>
+                              )}
+                              {badgeRules.showGender && (
+                                <div className="flex items-center space-x-1 truncate">
+                                  <span className="w-3 h-3 rounded-full bg-pink-100 text-pink-800 flex items-center justify-center text-[7px] flex-shrink-0">
+                                    ⚧️
+                                  </span>
+                                  <span className="truncate">
+                                    Gender :{" "}
+                                    <span className="font-extrabold text-slate-900 uppercase">
+                                      {member.gender}
+                                    </span>
+                                  </span>
+                                </div>
+                              )}
+                              {badgeRules.showPhone && (
+                                <div className="flex items-center space-x-1 truncate">
+                                  <span className="w-3 h-3 rounded-full bg-blue-100 text-blue-800 flex items-center justify-center text-[7px] flex-shrink-0">
+                                    📞
+                                  </span>
+                                  <span className="font-mono text-[9px] truncate">
+                                    {member.phone}
+                                  </span>
+                                </div>
+                              )}
+                              {badgeRules.showStaffEmail && (
+                                <div className="flex items-center space-x-1 truncate">
+                                  <span className="w-3 h-3 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center text-[7px] flex-shrink-0">
+                                    ✉️
+                                  </span>
+                                  <span className="font-mono text-[8px] text-slate-600 truncate">
+                                    {member.email}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div
+                          className={`w-full h-[36px] ${currentTheme.header} px-4 flex items-center justify-between relative z-10`}
                         >
-                          <span>🖨️ Print ID Card ({member.name.split(" ")[0]})</span>
-                        </button>
+                          <div className="px-2 py-0.5 bg-amber-400 text-slate-950 font-black text-[8px] uppercase rounded tracking-wider shadow">
+                            {member.categoryBadge || "STAFF ID"}
+                          </div>
+                          {badgeRules.showAcademicYear && (
+                            <div
+                              className={`text-[8px] font-mono ${currentTheme.accent} uppercase tracking-wider text-right`}
+                            >
+                              ACADEMIC YEAR: {schoolSettings.academicYear || "2026-2027"}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        onClick={() => handlePrintSingleBadge(member.id)}
+                        className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl shadow transition cursor-pointer border border-slate-700 inline-flex items-center space-x-1"
+                      >
+                        <span>🖨️ Print ID Card ({member.name.split(" ")[0]})</span>
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* SUB-ROOM 4: OTHER EMPLOYEES & EDITABLE CUSTOM SCHOOL ROLES */}
+      {activeSubRoom === "employees" && (
+        <div
+          className={`p-4 sm:p-6 rounded-2xl border-2 shadow-xl space-y-6 animate-fadeIn ${
+            systemTheme === "dark"
+              ? "bg-slate-900 border-slate-700"
+              : "bg-gradient-to-br from-emerald-50/70 via-blue-50/40 to-white border-blue-900"
+          }`}
+        >
+          {/* CUSTOM ROLES MANAGER (EDITABLE & DELETABLE) */}
+          <div
+            className={`p-4 sm:p-6 rounded-2xl border-2 shadow-sm space-y-4 ${
+              systemTheme === "dark"
+                ? "bg-slate-950 border-slate-700 text-white"
+                : "bg-white border-emerald-400"
+            }`}
+          >
+            <div>
+              <h3 className="text-sm font-black flex items-center space-x-2">
+                <span>🏷️</span>
+                <span>Available School Roles (Type, Edit, or Remove Any Role)</span>
+              </h3>
+              <p className="text-xs opacity-75 mt-0.5">
+                Every school has different workers. Register roles like Gatekeeper, Accountant,
+                Secretary, or Cook—and edit or delete them anytime.
+              </p>
+            </div>
+
+            <form
+              onSubmit={handleAddCustomRole}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleAddCustomRole(e as unknown as React.FormEvent);
+                }
+              }}
+              className="flex flex-col sm:flex-row gap-3"
+            >
+              <input
+                type="text"
+                value={newRoleInput}
+                onChange={(e) => setNewRoleInput(e.target.value)}
+                placeholder="Type a role e.g. Gatekeeper, Accountant, Cook..."
+                className={`flex-1 px-3.5 py-2.5 border-2 rounded-xl text-xs font-bold ${
+                  systemTheme === "dark"
+                    ? "bg-slate-900 border-slate-700 text-white"
+                    : "bg-emerald-50/30 border-emerald-300 text-slate-900"
+                }`}
+              />
+              <button
+                type="submit"
+                className="px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs rounded-xl shadow transition uppercase tracking-wider cursor-pointer"
+              >
+                + Register Role
+              </button>
+            </form>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              {availableEmployeeRoles.map((roleItem) => {
+                const isEditingThisRole = editingRoleOriginalName === roleItem;
+                if (isEditingThisRole) {
+                  return (
+                    <div
+                      key={roleItem}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-bold ${
+                        systemTheme === "dark"
+                          ? "bg-slate-900 border-emerald-500 text-white"
+                          : "bg-emerald-50 border-emerald-500 text-slate-900"
+                      }`}
+                    >
+                      <input
+                        type="text"
+                        value={editingRoleDraft}
+                        onChange={(e) => setEditingRoleDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleSaveEditedRole();
+                          } else if (e.key === "Escape") {
+                            setEditingRoleOriginalName(null);
+                            setEditingRoleDraft("");
+                          }
+                        }}
+                        className="px-2 py-0.5 border border-emerald-400 rounded text-xs font-bold bg-white text-slate-900 w-36"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveEditedRole()}
+                        className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-black cursor-pointer"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingRoleOriginalName(null);
+                          setEditingRoleDraft("");
+                        }}
+                        className="px-1.5 py-0.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded text-[10px] font-bold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  );
+                }
+
+                return (
+                  <span
+                    key={roleItem}
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-black ${
+                      systemTheme === "dark"
+                        ? "bg-slate-900 border-slate-700 text-emerald-300"
+                        : "bg-emerald-50 border-emerald-300 text-emerald-950"
+                    }`}
+                  >
+                    <span>{roleItem}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingRoleOriginalName(roleItem);
+                        setEditingRoleDraft(roleItem);
+                      }}
+                      title={`Edit role ${roleItem}`}
+                      className="text-amber-700 hover:text-amber-900 dark:text-amber-300 font-black text-[10px] underline cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingRoleName(roleItem)}
+                      title={`Delete role ${roleItem}`}
+                      className="text-red-600 hover:text-red-800 font-black text-[11px] cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* REGISTER OTHER EMPLOYEE FORM */}
+          <div
+            className={`p-4 sm:p-6 rounded-2xl border-2 shadow-sm space-y-4 ${
+              systemTheme === "dark"
+                ? "bg-slate-950 border-slate-700 text-white"
+                : "bg-white border-blue-400"
+            }`}
+          >
+            <h3 className="text-sm font-black flex items-center space-x-2">
+              <span>🧑‍💼</span>
+              <span>Register School Employee (Contact, Password, Role, Level &amp; Photo)</span>
+            </h3>
+
+            <form
+              onSubmit={handleRegisterOtherEmployee}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.preventDefault();
+              }}
+              className="space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div>
+                  <label className="block text-[10px] font-extrabold uppercase mb-1">
+                    Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={empFullName}
+                    onChange={(e) => setEmpFullName(e.target.value)}
+                    required
+                    placeholder="e.g. Jean Bosco"
+                    className={`w-full px-3 py-2.5 border-2 rounded-xl text-xs font-bold ${
+                      systemTheme === "dark"
+                        ? "bg-slate-900 border-slate-700 text-white"
+                        : "bg-blue-50/30 border-blue-300 text-slate-900"
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold uppercase mb-1">
+                    Gender *
+                  </label>
+                  <select
+                    value={empGender}
+                    onChange={(e) => setEmpGender(e.target.value as "Male" | "Female")}
+                    className={`w-full px-3 py-2.5 border-2 rounded-xl text-xs font-bold cursor-pointer ${
+                      systemTheme === "dark"
+                        ? "bg-slate-900 border-slate-700 text-white"
+                        : "bg-blue-50/30 border-blue-300 text-slate-900"
+                    }`}
+                  >
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold uppercase mb-1">
+                    Phone Number *
+                  </label>
+                  <input
+                    type="text"
+                    value={empPhone}
+                    onChange={(e) => setEmpPhone(e.target.value)}
+                    required
+                    placeholder="07..."
+                    className={`w-full px-3 py-2.5 border-2 rounded-xl text-xs font-mono ${
+                      systemTheme === "dark"
+                        ? "bg-slate-900 border-slate-700 text-white"
+                        : "bg-blue-50/30 border-blue-300 text-slate-900"
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold uppercase mb-1">
+                    Email or Username *
+                  </label>
+                  <input
+                    type="text"
+                    value={empEmailOrUsername}
+                    onChange={(e) => setEmpEmailOrUsername(e.target.value)}
+                    required
+                    placeholder="bosco@school.rw or bosco"
+                    className={`w-full px-3 py-2.5 border-2 rounded-xl text-xs font-mono ${
+                      systemTheme === "dark"
+                        ? "bg-slate-900 border-slate-700 text-white"
+                        : "bg-blue-50/30 border-blue-300 text-slate-900"
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold uppercase mb-1">
+                    Role *
+                  </label>
+                  <select
+                    value={empRole}
+                    onChange={(e) => setEmpRole(e.target.value)}
+                    className={`w-full px-3 py-2.5 border-2 rounded-xl text-xs font-bold cursor-pointer ${
+                      systemTheme === "dark"
+                        ? "bg-slate-900 border-slate-700 text-white"
+                        : "bg-emerald-50/40 border-emerald-300 text-slate-900"
+                    }`}
+                  >
+                    {availableEmployeeRoles.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold uppercase mb-1">
+                    Level (From School Settings) *
+                  </label>
+                  <select
+                    value={empLevel}
+                    onChange={(e) => setEmpLevel(e.target.value)}
+                    className={`w-full px-3 py-2.5 border-2 rounded-xl text-xs font-bold cursor-pointer ${
+                      systemTheme === "dark"
+                        ? "bg-slate-900 border-slate-700 text-white"
+                        : "bg-indigo-50/40 border-indigo-300 text-slate-900"
+                    }`}
+                  >
+                    {activeLevelsList.map((lvl) => (
+                      <option key={lvl.key} value={lvl.key}>
+                        {lvl.title}
+                      </option>
+                    ))}
+                    <option value="all">All Levels</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold uppercase mb-1">
+                    Password *
+                  </label>
+                  <input
+                    type="text"
+                    value={empPassword}
+                    onChange={(e) => setEmpPassword(e.target.value)}
+                    required
+                    placeholder="123456"
+                    className={`w-full px-3 py-2.5 border-2 rounded-xl text-xs font-mono font-bold ${
+                      systemTheme === "dark"
+                        ? "bg-slate-900 border-slate-700 text-white"
+                        : "bg-blue-50/30 border-blue-300 text-slate-900"
+                    }`}
+                  />
+                </div>
+
+                <div className="flex items-end gap-2.5">
+                  <div className="flex-1">
+                    <label className="block text-[10px] font-extrabold uppercase mb-1">
+                      Profile Photo
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleEmployeePhotoUpload(e, false)}
+                      className="w-full text-xs text-slate-400 file:mr-2 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-[11px] file:font-bold file:bg-blue-900 file:text-white hover:file:bg-blue-800 cursor-pointer"
+                    />
+                  </div>
+                  {empPhotoUrl && (
+                    <img
+                      src={empPhotoUrl}
+                      alt="Employee preview"
+                      className="w-10 h-10 rounded-full object-cover border-2 border-blue-900 shrink-0"
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  className="w-full sm:w-auto px-6 py-3 bg-blue-900 hover:bg-blue-800 text-amber-300 font-black text-xs rounded-xl shadow-md transition border-2 border-blue-700 cursor-pointer uppercase tracking-wider"
+                >
+                  + Register Employee
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* REGISTERED OTHER EMPLOYEES LIST (EVERY FIELD EDITABLE + DELETE WITH ALERT) */}
+          <div className="space-y-4">
+            <h4
+              className={`text-xs font-black uppercase tracking-wide ${
+                systemTheme === "dark" ? "text-slate-200" : "text-blue-950"
+              }`}
+            >
+              Registered Other Employees ({otherEmployees.length})
+            </h4>
+
+            {otherEmployees.length === 0 ? (
+              <div
+                className={`p-8 rounded-2xl border-2 border-dashed text-center font-medium text-xs ${
+                  systemTheme === "dark"
+                    ? "bg-slate-950 border-slate-700 text-slate-400"
+                    : "bg-white border-blue-300 text-slate-400"
+                }`}
+              >
+                No other employees registered yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {otherEmployees.map((emp) => {
+                  const isEditingEmp = editingEmployeeId === emp.id;
+                  const roleDropdownOptions = Array.from(
+                    new Set([
+                      ...availableEmployeeRoles,
+                      ...(editEmployeeForm.role ? [editEmployeeForm.role] : []),
+                    ])
+                  );
+                  return (
+                    <div
+                      key={emp.id}
+                      className={`rounded-2xl border-2 p-4 sm:p-5 shadow-sm space-y-3 ${
+                        systemTheme === "dark"
+                          ? "bg-slate-950 border-slate-700 text-white"
+                          : "bg-white border-blue-900"
+                      }`}
+                    >
+                      {isEditingEmp ? (
+                        <div className="space-y-2.5 text-xs">
+                          <div className="flex items-center gap-3">
+                            {editEmployeeForm.photoUrl ? (
+                              <img
+                                src={editEmployeeForm.photoUrl}
+                                alt=""
+                                className="w-12 h-12 rounded-full object-cover border-2 border-blue-900 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-full bg-blue-900 text-amber-300 flex items-center justify-center font-black text-xs shrink-0">
+                                {editEmployeeForm.fullName.substring(0, 2).toUpperCase() || "EM"}
+                              </div>
+                            )}
+                            <div className="flex-1">
+                              <label className="block font-bold text-[10px] mb-1">
+                                Change Profile Photo:
+                              </label>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleEmployeePhotoUpload(e, true)}
+                                className="w-full text-[11px] text-slate-400 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[10px] file:font-bold file:bg-blue-900 file:text-white cursor-pointer"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block font-bold text-[10px]">Full Name:</label>
+                            <input
+                              type="text"
+                              value={editEmployeeForm.fullName}
+                              onChange={(e) =>
+                                setEditEmployeeForm({
+                                  ...editEmployeeForm,
+                                  fullName: e.target.value,
+                                })
+                              }
+                              className={`w-full px-2.5 py-1.5 border rounded font-black ${
+                                systemTheme === "dark"
+                                  ? "bg-slate-900 border-slate-700 text-white"
+                                  : "border-blue-400"
+                              }`}
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block font-bold text-[10px]">Gender:</label>
+                              <select
+                                value={editEmployeeForm.gender}
+                                onChange={(e) =>
+                                  setEditEmployeeForm({
+                                    ...editEmployeeForm,
+                                    gender: e.target.value as "Male" | "Female",
+                                  })
+                                }
+                                className={`w-full px-2 py-1.5 border rounded font-bold cursor-pointer ${
+                                  systemTheme === "dark"
+                                    ? "bg-slate-900 border-slate-700 text-white"
+                                    : "border-blue-400"
+                                }`}
+                              >
+                                <option value="Male">Male</option>
+                                <option value="Female">Female</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block font-bold text-[10px]">Role:</label>
+                              <select
+                                value={editEmployeeForm.role}
+                                onChange={(e) =>
+                                  setEditEmployeeForm({
+                                    ...editEmployeeForm,
+                                    role: e.target.value,
+                                  })
+                                }
+                                className={`w-full px-2 py-1.5 border rounded font-bold cursor-pointer ${
+                                  systemTheme === "dark"
+                                    ? "bg-slate-900 border-slate-700 text-white"
+                                    : "border-blue-400 bg-white text-slate-900"
+                                }`}
+                              >
+                                {roleDropdownOptions.map((r) => (
+                                  <option key={r} value={r}>
+                                    {r}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block font-bold text-[10px]">Phone:</label>
+                              <input
+                                type="text"
+                                value={editEmployeeForm.phone}
+                                onChange={(e) =>
+                                  setEditEmployeeForm({
+                                    ...editEmployeeForm,
+                                    phone: e.target.value,
+                                  })
+                                }
+                                className={`w-full px-2 py-1.5 border rounded font-mono ${
+                                  systemTheme === "dark"
+                                    ? "bg-slate-900 border-slate-700 text-white"
+                                    : "border-blue-400"
+                                }`}
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-bold text-[10px]">
+                                Email / Username:
+                              </label>
+                              <input
+                                type="text"
+                                value={editEmployeeForm.emailOrUsername}
+                                onChange={(e) =>
+                                  setEditEmployeeForm({
+                                    ...editEmployeeForm,
+                                    emailOrUsername: e.target.value,
+                                  })
+                                }
+                                className={`w-full px-2 py-1.5 border rounded font-mono ${
+                                  systemTheme === "dark"
+                                    ? "bg-slate-900 border-slate-700 text-white"
+                                    : "border-blue-400"
+                                }`}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block font-bold text-[10px]">
+                                Level (From School Settings):
+                              </label>
+                              <select
+                                value={editEmployeeForm.level}
+                                onChange={(e) =>
+                                  setEditEmployeeForm({
+                                    ...editEmployeeForm,
+                                    level: e.target.value,
+                                  })
+                                }
+                                className={`w-full px-2 py-1.5 border rounded font-bold cursor-pointer ${
+                                  systemTheme === "dark"
+                                    ? "bg-slate-900 border-slate-700 text-white"
+                                    : "border-blue-400 bg-white text-slate-900"
+                                }`}
+                              >
+                                {activeLevelsList.map((lvl) => (
+                                  <option key={lvl.key} value={lvl.key}>
+                                    {lvl.title}
+                                  </option>
+                                ))}
+                                <option value="all">All Levels</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block font-bold text-[10px]">Password:</label>
+                              <input
+                                type="text"
+                                value={editEmployeeForm.password}
+                                onChange={(e) =>
+                                  setEditEmployeeForm({
+                                    ...editEmployeeForm,
+                                    password: e.target.value,
+                                  })
+                                }
+                                className={`w-full px-2 py-1.5 border rounded font-mono font-bold ${
+                                  systemTheme === "dark"
+                                    ? "bg-slate-900 border-slate-700 text-white"
+                                    : "border-blue-400"
+                                }`}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex justify-end space-x-2 pt-2">
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEditEmployee(emp.id)}
+                              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold cursor-pointer"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingEmployeeId(null)}
+                              className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-bold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center space-x-3 min-w-0">
+                              {emp.photoUrl ? (
+                                <img
+                                  src={emp.photoUrl}
+                                  alt=""
+                                  className="w-11 h-11 rounded-full object-cover border-2 border-blue-900 shadow-xs flex-shrink-0"
+                                />
+                              ) : (
+                                <div className="w-11 h-11 rounded-full bg-emerald-800 text-amber-300 flex items-center justify-center font-bold text-xs flex-shrink-0">
+                                  {emp.fullName.substring(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <h5
+                                  className={`text-sm font-black truncate ${
+                                    systemTheme === "dark" ? "text-white" : "text-slate-900"
+                                  }`}
+                                >
+                                  {emp.fullName}
+                                </h5>
+                                <div className="text-[10px] font-bold text-slate-400 flex flex-wrap items-center gap-1.5">
+                                  <span>{emp.gender}</span>
+                                  <span>•</span>
+                                  <span className="font-mono">{emp.phone}</span>
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-400 truncate">
+                                  {emp.emailOrUsername}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center space-x-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditEmployee(emp)}
+                                className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 rounded-lg font-bold text-[10px] cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingEmployee(emp)}
+                                className="px-2.5 py-1 bg-red-100 hover:bg-red-200 text-red-900 border border-red-300 rounded-lg font-bold text-[10px] cursor-pointer"
+                              >
+                                Del
+                              </button>
+                            </div>
+                          </div>
+
+                          <div
+                            className={`p-2.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                              systemTheme === "dark"
+                                ? "bg-slate-900 border-slate-700"
+                                : "bg-emerald-50/50 border-emerald-200"
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-black text-emerald-700 dark:text-emerald-300">
+                                Role: {emp.role}
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[9px] font-black uppercase">
+                                Level: {getLevelDisplayTitle(emp.level)}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-mono opacity-80">
+                              Pass: {emp.password || "••••••"}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

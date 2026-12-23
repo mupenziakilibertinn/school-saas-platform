@@ -1,5 +1,4 @@
 "use client";
-
 import React, { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { signInWithEmailAndPassword } from "firebase/auth";
@@ -22,6 +21,7 @@ import {
   readMergedSchoolArray,
   readMergedSchoolValue,
 } from "@/lib/schoolKeys";
+import type { AccountantPermissions } from "@/components/owner-dashboard/accountant/AccountantAssignRoom";
 
 export type PortalRoleKey = "owner" | "teacher" | "finance" | "library";
 
@@ -44,6 +44,17 @@ interface SuperAdminTenantRecord {
   ownerPhone: string;
   ownerPassword: string;
   licenseStatus: "Trial" | "Paid" | "Frozen" | string;
+}
+
+interface RegisteredAccountantRecord {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  roleTitle: string;
+  password: string;
+  status: "active" | "inactive";
+  permissions?: AccountantPermissions;
 }
 
 export const PORTAL_DEFINITIONS: PortalDefinition[] = [
@@ -91,7 +102,6 @@ export const PORTAL_DEFINITIONS: PortalDefinition[] = [
 
 const GENERIC_AUTH_ERROR =
   "Invalid email or password. Please verify your credentials and try again.";
-
 const PORTAL_REQUEST_EMAIL = "mupenziakilibertinn@gmail.com";
 
 interface SchoolIdentity {
@@ -108,6 +118,12 @@ interface SchoolGrandLoginProps {
   initialPortal?: PortalRoleKey;
 }
 
+function normalizePhoneDigits(raw?: string): string {
+  return String(raw || "")
+    .replace(/\D+/g, "")
+    .trim();
+}
+
 function mapRawStaffMember(s: any, idx: number): StaffMember {
   const rawCls =
     s.assignedClassStream ??
@@ -121,7 +137,6 @@ function mapRawStaffMember(s: any, idx: number): StaffMember {
     : Array.isArray(s.assignedLevels)
     ? s.assignedLevels
     : splitList(s.assignedLevels ?? s.levels ?? "");
-
   return {
     id: String(s.id ?? `staff_${idx}`),
     name: String(s.name ?? s.fullName ?? `Staff ${idx + 1}`),
@@ -147,6 +162,29 @@ function mapRawStaffMember(s: any, idx: number): StaffMember {
   };
 }
 
+function mapRawAccountantRecord(
+  raw: any,
+  docId?: string
+): RegisteredAccountantRecord | null {
+  if (!raw || typeof raw !== "object") return null;
+  const email = String(raw.emailOrUsername || raw.email || "").trim();
+  const phone = String(raw.phone || raw.phoneNumber || "").trim();
+  const fullName = String(
+    raw.fullName || raw.name || email || "School Accountant"
+  ).trim();
+  if (!email && !phone) return null;
+  return {
+    id: String(raw.id || docId || email || phone),
+    fullName,
+    email,
+    phone,
+    roleTitle: String(raw.roleTitle || raw.role || "School Accountant").trim(),
+    password: String(raw.accountantPassword ?? raw.password ?? ""),
+    status: raw.status === "inactive" ? "inactive" : "active",
+    permissions: raw.permissions as AccountantPermissions | undefined,
+  };
+}
+
 export default function SchoolGrandLogin({
   schoolId,
   initialPortal = "teacher",
@@ -156,9 +194,7 @@ export default function SchoolGrandLogin({
     () => decodeURIComponent(schoolId || "").trim(),
     [schoolId]
   );
-
   const isSuperAdminSlug = isReservedAdminSlug(requestedCode);
-
   const [isCheckingRegistry, setIsCheckingRegistry] = useState<boolean>(true);
   const [isRegisteredSchool, setIsRegisteredSchool] = useState<boolean>(false);
   const [matchedTenant, setMatchedTenant] =
@@ -166,12 +202,10 @@ export default function SchoolGrandLogin({
   const [canonicalSchoolId, setCanonicalSchoolId] = useState<string>(() =>
     cleanText(requestedCode).replace(/\s+/g, "")
   );
-
   const [roleStepOpen, setRoleStepOpen] = useState<boolean>(false);
   const [selectedPortal, setSelectedPortal] = useState<PortalRoleKey | null>(
     null
   );
-
   const [identity, setIdentity] = useState<SchoolIdentity>({
     schoolId: canonicalSchoolId,
     schoolName: requestedCode.toUpperCase(),
@@ -180,43 +214,55 @@ export default function SchoolGrandLogin({
     phone: "",
     email: "",
   });
-
   const [schoolStaff, setSchoolStaff] = useState<StaffMember[]>([]);
+  const [registeredAccountants, setRegisteredAccountants] = useState<
+    RegisteredAccountantRecord[]
+  >([]);
+
+  // Two-step Finance login state (Step 1: email -> Step 2: phone + password)
+  const [financeStep, setFinanceStep] = useState<"email" | "verify">("email");
+  const [verifiedAccountant, setVerifiedAccountant] =
+    useState<RegisteredAccountantRecord | null>(null);
+  const [financePhoneInput, setFinancePhoneInput] = useState<string>("");
+
   const [emailInput, setEmailInput] = useState<string>("");
   const [passcode, setPasscode] = useState<string>("");
   const [showPasscode, setShowPasscode] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
+  const resetFinanceTwoStep = () => {
+    setFinanceStep("email");
+    setVerifiedAccountant(null);
+    setFinancePhoneInput("");
+    setPasscode("");
+    setShowPasscode(false);
+  };
+
   useEffect(() => {
     setSelectedPortal(null);
     setEmailInput("");
-    setPasscode("");
+    resetFinanceTwoStep();
     setErrorMsg("");
   }, [initialPortal]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-
     if (isSuperAdminSlug) {
       setIsRegisteredSchool(false);
       setMatchedTenant(null);
       setIsCheckingRegistry(false);
       return;
     }
-
     let cancelled = false;
-
     async function loadSchoolRegistry() {
       setIsCheckingRegistry(true);
       const { canonicalKey, matchedTenant: localTenant } =
         getAllSchoolStorageKeys(requestedCode);
-
       let foundTenant: SuperAdminTenantRecord | null = localTenant || null;
       const slugCandidate = cleanText(
         foundTenant?.tenantCode || canonicalKey || requestedCode
       ).replace(/\s+/g, "");
-
       if (slugCandidate) {
         try {
           const schoolSnap = await getDoc(doc(db, "schools", slugCandidate));
@@ -249,24 +295,19 @@ export default function SchoolGrandLogin({
           // Use local tenant fallback if Firestore read is unavailable
         }
       }
-
       if (cancelled) return;
-
       if (!foundTenant) {
         setMatchedTenant(null);
         setIsRegisteredSchool(false);
         setIsCheckingRegistry(false);
         return;
       }
-
       setMatchedTenant(foundTenant);
       setIsRegisteredSchool(true);
-
       const activeSlug = cleanText(
         foundTenant.tenantCode || canonicalKey || requestedCode
       ).replace(/\s+/g, "");
       setCanonicalSchoolId(activeSlug);
-
       setIdentity({
         schoolId: activeSlug,
         schoolName:
@@ -300,9 +341,32 @@ export default function SchoolGrandLogin({
             item?.email || item?.idNumber || item?.code || item?.id || item?.name
           ) || JSON.stringify(item)
       );
-
       let mappedStaff: StaffMember[] =
         mergedRawStaff.length > 0 ? mergedRawStaff.map(mapRawStaffMember) : [];
+
+      // Load registered accountants from localStorage and Firestore
+      const accMap = new Map<string, RegisteredAccountantRecord>();
+      const localAccKeys = [
+        `school_accountants_${activeSlug}`,
+        `school_accountants_${cleanText(requestedCode).replace(/\s+/g, "")}`,
+      ];
+      for (const storageKey of localAccKeys) {
+        if (!storageKey) continue;
+        try {
+          const rawAcc = localStorage.getItem(storageKey);
+          if (!rawAcc) continue;
+          const parsedAcc = JSON.parse(rawAcc);
+          if (Array.isArray(parsedAcc)) {
+            parsedAcc.forEach((item) => {
+              const mapped = mapRawAccountantRecord(item);
+              if (mapped) {
+                const k = cleanText(mapped.email || mapped.id);
+                if (k) accMap.set(k, mapped);
+              }
+            });
+          }
+        } catch {}
+      }
 
       if (activeSlug) {
         try {
@@ -333,16 +397,32 @@ export default function SchoolGrandLogin({
         } catch {
           // Keep local staff list
         }
+
+        try {
+          const accSnap = await getDocs(
+            collection(db, "schools", activeSlug, "accountants")
+          );
+          if (!cancelled) {
+            accSnap.docs.forEach((d) => {
+              const mapped = mapRawAccountantRecord(d.data(), d.id);
+              if (mapped) {
+                const k = cleanText(mapped.email || mapped.id);
+                if (k) accMap.set(k, mapped);
+              }
+            });
+          }
+        } catch {
+          // Keep local accountants list
+        }
       }
 
       if (!cancelled) {
         setSchoolStaff(mappedStaff);
+        setRegisteredAccountants(Array.from(accMap.values()));
         setIsCheckingRegistry(false);
       }
     }
-
     loadSchoolRegistry();
-
     return () => {
       cancelled = true;
     };
@@ -364,27 +444,25 @@ export default function SchoolGrandLogin({
       return;
     }
     setSelectedPortal(null);
+    resetFinanceTwoStep();
     setRoleStepOpen(true);
   };
 
   const handleChoosePortal = (roleKey: PortalRoleKey) => {
     setErrorMsg("");
     setEmailInput("");
-    setPasscode("");
+    resetFinanceTwoStep();
     setSelectedPortal(roleKey);
   };
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
-
     if (isSuperAdminSlug || !selectedPortal) return;
-
     if (!isRegisteredSchool || !matchedTenant || !canonicalSchoolId) {
       setErrorMsg("This school is not registered in the system.");
       return;
     }
-
     if (matchedTenant.licenseStatus === "Frozen") {
       setErrorMsg(
         `${identity.schoolName} is currently frozen. Please contact school administration.`
@@ -392,18 +470,115 @@ export default function SchoolGrandLogin({
       return;
     }
 
+    // 3A. FINANCE / BURSAR TWO-STEP AUTHENTICATION
+    if (selectedPortal === "finance") {
+      const typedEmail = cleanText(emailInput);
+
+      if (financeStep === "email") {
+        if (!typedEmail) {
+          setErrorMsg("Please check your email well and enter a valid email.");
+          return;
+        }
+        const foundAccountant = registeredAccountants.find(
+          (acc) => cleanText(acc.email) === typedEmail
+        );
+        if (!foundAccountant) {
+          setErrorMsg(
+            "This email is not registered as an accountant. Please contact the admin."
+          );
+          return;
+        }
+        if (foundAccountant.status === "inactive") {
+          setErrorMsg(
+            "This accountant account is deactivated. Please contact the admin."
+          );
+          return;
+        }
+        setVerifiedAccountant(foundAccountant);
+        setFinancePhoneInput("");
+        setPasscode("");
+        setFinanceStep("verify");
+        return;
+      }
+
+      // Step 2: verify email still matches, then strictly match phone number and password
+      if (
+        !verifiedAccountant ||
+        cleanText(verifiedAccountant.email) !== typedEmail
+      ) {
+        setFinanceStep("email");
+        setVerifiedAccountant(null);
+        setErrorMsg("Please check your email well and try again.");
+        return;
+      }
+
+      const freshAccountant =
+        registeredAccountants.find(
+          (acc) => cleanText(acc.email) === typedEmail
+        ) || verifiedAccountant;
+
+      if (freshAccountant.status === "inactive") {
+        setErrorMsg(
+          "This accountant account is deactivated. Please contact the admin."
+        );
+        return;
+      }
+
+      const enteredPhone = normalizePhoneDigits(financePhoneInput);
+      const registeredPhone = normalizePhoneDigits(freshAccountant.phone);
+      const registeredPassword = String(freshAccountant.password || "");
+
+      if (
+        !enteredPhone ||
+        !registeredPhone ||
+        enteredPhone !== registeredPhone ||
+        !passcode ||
+        passcode !== registeredPassword
+      ) {
+        setErrorMsg(
+          "Please check your password or phone number. Both must match your registered accountant details."
+        );
+        return;
+      }
+
+      setIsSubmitting(true);
+      try {
+        const financeSession = {
+          schoolId: canonicalSchoolId,
+          schoolName: identity.schoolName,
+          portal: "finance" as const,
+          staffId: freshAccountant.id,
+          accountantId: freshAccountant.id,
+          staffName: freshAccountant.fullName,
+          email: freshAccountant.email,
+          phone: freshAccountant.phone,
+          role: freshAccountant.roleTitle || "School Accountant",
+          roleTitle: freshAccountant.roleTitle || "School Accountant",
+          permissions: freshAccountant.permissions,
+          photoUrl: "",
+          idNumber: "",
+          loggedInAt: new Date().toISOString(),
+        };
+        localStorage.setItem(
+          `finance_session_${canonicalSchoolId}`,
+          JSON.stringify(financeSession)
+        );
+        router.push(currentPortalDef.redirectPath(canonicalSchoolId));
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     const rawEmail = emailInput.trim();
     const typedEmail = cleanText(rawEmail);
     const typedCompact = cleanCompact(rawEmail);
-
     if (!typedEmail || !passcode.trim()) {
       setErrorMsg(GENERIC_AUTH_ERROR);
       return;
     }
-
     setIsSubmitting(true);
     let firebaseAuthSucceeded = false;
-
     try {
       if (rawEmail.includes("@")) {
         try {
@@ -413,20 +588,17 @@ export default function SchoolGrandLogin({
           firebaseAuthSucceeded = false;
         }
       }
-
       // 1. OWNER / ADMIN PORTAL AUTHENTICATION
       if (selectedPortal === "owner") {
         const tenantEmail = cleanText(matchedTenant.ownerEmail);
         const tenantPhoneCompact = cleanCompact(matchedTenant.ownerPhone);
         const tenantName = cleanText(matchedTenant.schoolName);
         const tenantCodeCompact = cleanCompact(matchedTenant.tenantCode);
-
         const storedOwnerPin =
           readMergedSchoolValue(requestedCode, [
             "school_owner_pin",
             "school_admin_password",
           ]) || "";
-
         const adminStaffMatch = schoolStaff.find(
           (m) =>
             /owner|director|admin|head/i.test(m.role || "") &&
@@ -435,7 +607,6 @@ export default function SchoolGrandLogin({
               cleanText(m.idNumber) === typedEmail ||
               (typedCompact && cleanCompact(m.phone) === typedCompact))
         );
-
         const matchesSuperAdminOwner =
           (tenantEmail && typedEmail === tenantEmail) ||
           (tenantPhoneCompact && typedCompact === tenantPhoneCompact) ||
@@ -444,23 +615,19 @@ export default function SchoolGrandLogin({
           typedEmail === "admin" ||
           typedEmail === "owner" ||
           typedEmail === "director";
-
         const expectedPass = String(
           matchedTenant.ownerPassword ||
             adminStaffMatch?.password ||
             storedOwnerPin ||
             ""
         ).trim();
-
         const localCredentialValid =
           Boolean(adminStaffMatch || matchesSuperAdminOwner) &&
           (!expectedPass || passcode.trim() === expectedPass);
-
         if (!firebaseAuthSucceeded && !localCredentialValid) {
           setErrorMsg(GENERIC_AUTH_ERROR);
           return;
         }
-
         const ownerSession = {
           schoolId: canonicalSchoolId,
           tenantCode: matchedTenant.tenantCode,
@@ -476,7 +643,6 @@ export default function SchoolGrandLogin({
           licenseStatus: matchedTenant.licenseStatus,
           loggedInAt: new Date().toISOString(),
         };
-
         localStorage.setItem(
           `owner_session_${canonicalSchoolId}`,
           JSON.stringify(ownerSession)
@@ -484,7 +650,6 @@ export default function SchoolGrandLogin({
         router.push(currentPortalDef.redirectPath(canonicalSchoolId));
         return;
       }
-
       // 2. TEACHER PORTAL AUTHENTICATION
       if (selectedPortal === "teacher") {
         const matchedTeacher = schoolStaff.find(
@@ -493,16 +658,13 @@ export default function SchoolGrandLogin({
         const registeredPassword = String(
           matchedTeacher?.password || ""
         ).trim();
-
         const localTeacherValid =
           Boolean(matchedTeacher) &&
           (!registeredPassword || passcode.trim() === registeredPassword);
-
         if (!firebaseAuthSucceeded && !localTeacherValid) {
           setErrorMsg(GENERIC_AUTH_ERROR);
           return;
         }
-
         const resolvedLevelSet = new Set<LevelKey>();
         for (const rawLvl of matchedTeacher?.assignedLevels || []) {
           const parsed = parseLevelKey(rawLvl);
@@ -512,14 +674,12 @@ export default function SchoolGrandLogin({
           const parsed = parseLevelKey(cls);
           if (parsed) resolvedLevelSet.add(parsed);
         }
-
         const mergedClasses = new Set<string>(
           matchedTeacher?.assignedClasses || []
         );
         const mergedSubjects = new Set<string>(
           matchedTeacher?.assignedSubjects || []
         );
-
         try {
           const rawAlloc = readMergedSchoolValue(requestedCode, [
             "school_teacher_allocations",
@@ -545,7 +705,6 @@ export default function SchoolGrandLogin({
             }
           }
         } catch {}
-
         if (resolvedLevelSet.size === 0) {
           try {
             const rawLvls = readMergedSchoolValue(requestedCode, [
@@ -559,7 +718,6 @@ export default function SchoolGrandLogin({
             }
           } catch {}
         }
-
         const teacherSession: TeacherSession = {
           schoolId: canonicalSchoolId,
           schoolName: identity.schoolName,
@@ -576,7 +734,6 @@ export default function SchoolGrandLogin({
           assignedSubjects: Array.from(mergedSubjects),
           loggedInAt: new Date().toISOString(),
         };
-
         localStorage.setItem(
           `teacher_session_${canonicalSchoolId}`,
           JSON.stringify(teacherSession)
@@ -584,22 +741,18 @@ export default function SchoolGrandLogin({
         router.push(currentPortalDef.redirectPath(canonicalSchoolId));
         return;
       }
-
-      // 3. FINANCE & LIBRARY PORTALS
+      // 3B. LIBRARY PORTAL
       const matchedStaff = schoolStaff.find(
         (m) => cleanText(m.email) === typedEmail
       );
       const expectedPass = String(matchedStaff?.password || "").trim();
-
       const localStaffValid =
         Boolean(matchedStaff) &&
         (!expectedPass || passcode.trim() === expectedPass);
-
       if (!firebaseAuthSucceeded && !localStaffValid) {
         setErrorMsg(GENERIC_AUTH_ERROR);
         return;
       }
-
       const deptSession = {
         schoolId: canonicalSchoolId,
         schoolName: identity.schoolName,
@@ -612,7 +765,6 @@ export default function SchoolGrandLogin({
         idNumber: matchedStaff?.idNumber || "",
         loggedInAt: new Date().toISOString(),
       };
-
       localStorage.setItem(
         `${selectedPortal}_session_${canonicalSchoolId}`,
         JSON.stringify(deptSession)
@@ -755,7 +907,6 @@ export default function SchoolGrandLogin({
           </span>
         )}
       </div>
-
       {showWelcome ? (
         <div className="space-y-0.5 pt-0.5">
           <p className="text-xs sm:text-sm font-extrabold text-amber-200 tracking-wide">
@@ -774,7 +925,6 @@ export default function SchoolGrandLogin({
           {identity.schoolName}
         </h1>
       )}
-
       {identity.motto && (
         <p className="text-[11px] font-bold italic text-amber-300 leading-tight line-clamp-2 px-2">
           &ldquo;{identity.motto}&rdquo;
@@ -793,13 +943,11 @@ export default function SchoolGrandLogin({
           "px-6 py-4 sm:py-5 space-y-3.5",
           <>
             {renderSchoolHeader(true, true)}
-
             {errorMsg && (
               <div className="p-2 rounded-xl bg-rose-950/85 border border-rose-400/60 text-rose-200 text-[11px] font-bold text-center">
                 {errorMsg}
               </div>
             )}
-
             <button
               type="button"
               onClick={handleOpenRoles}
@@ -837,9 +985,7 @@ export default function SchoolGrandLogin({
                 ← Back
               </button>
             </div>
-
             {renderSchoolHeader(false, false)}
-
             <div className="grid grid-cols-2 gap-2.5 pt-0.5">
               {PORTAL_DEFINITIONS.map((portal) => (
                 <button
@@ -868,7 +1014,9 @@ export default function SchoolGrandLogin({
     );
   }
 
-  // STEP 3: Tightly Packed Header + Email and Password boxes
+  const isFinanceTwoStep = selectedPortal === "finance";
+
+  // STEP 3: Tightly Packed Header + Credentials form
   return (
     <div className={shellBackgroundClass}>
       {renderStyles()}
@@ -884,73 +1032,158 @@ export default function SchoolGrandLogin({
               type="button"
               onClick={() => {
                 setErrorMsg("");
-                setSelectedPortal(null);
+                if (isFinanceTwoStep && financeStep === "verify") {
+                  resetFinanceTwoStep();
+                } else {
+                  setSelectedPortal(null);
+                  resetFinanceTwoStep();
+                }
               }}
               className="px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-[10px] font-black uppercase tracking-wider text-white transition cursor-pointer"
             >
-              ← Roles
+              {isFinanceTwoStep && financeStep === "verify"
+                ? "← Email"
+                : "← Roles"}
             </button>
           </div>
-
           {renderSchoolHeader(false, false)}
-
           {errorMsg && (
             <div className="p-2 rounded-xl bg-rose-950/90 border border-rose-400/60 text-rose-200 text-[11px] font-bold">
               {errorMsg}
             </div>
           )}
-
           <form onSubmit={handleSignIn} className="space-y-2">
-            <div>
-              <label className="block text-[10px] font-black uppercase tracking-wider text-slate-200 mb-1">
-                Email
-              </label>
-              <input
-                type="email"
-                value={emailInput}
-                onChange={(e) => {
-                  setEmailInput(e.target.value);
-                  if (errorMsg) setErrorMsg("");
-                }}
-                placeholder="Enter your email"
-                required
-                className="w-full px-3.5 py-2 rounded-xl border border-white/25 bg-slate-950/80 text-white placeholder:text-slate-400 focus:border-amber-300 focus:outline-none text-xs font-bold"
-              />
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-200">
-                  Password
-                </label>
+            {isFinanceTwoStep ? (
+              financeStep === "email" ? (
+                <>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-200 mb-1">
+                      Email
+                    </label>
+                    <input
+                      type="email"
+                      value={emailInput}
+                      onChange={(e) => {
+                        setEmailInput(e.target.value);
+                        if (errorMsg) setErrorMsg("");
+                      }}
+                      placeholder="Enter your registered email"
+                      required
+                      className="w-full px-3.5 py-2 rounded-xl border border-white/25 bg-slate-950/80 text-white placeholder:text-slate-400 focus:border-amber-300 focus:outline-none text-xs font-bold"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className={`w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r ${currentPortalDef.buttonGradient} text-xs font-black uppercase tracking-wider shadow-lg hover:opacity-95 transition cursor-pointer`}
+                  >
+                    Continue
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-200 mb-1">
+                      Phone Number
+                    </label>
+                    <input
+                      type="tel"
+                      value={financePhoneInput}
+                      onChange={(e) => {
+                        setFinancePhoneInput(e.target.value);
+                        if (errorMsg) setErrorMsg("");
+                      }}
+                      placeholder="0788888888"
+                      required
+                      className="w-full px-3.5 py-2 rounded-xl border border-white/25 bg-slate-950/80 text-white placeholder:text-slate-400 focus:border-amber-300 focus:outline-none text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[10px] font-black uppercase tracking-wider text-slate-200">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowPasscode((prev) => !prev)}
+                        className="text-[10px] font-black text-amber-300 hover:underline cursor-pointer"
+                      >
+                        {showPasscode ? "Hide" : "Show"}
+                      </button>
+                    </div>
+                    <input
+                      type={showPasscode ? "text" : "password"}
+                      value={passcode}
+                      onChange={(e) => {
+                        setPasscode(e.target.value);
+                        if (errorMsg) setErrorMsg("");
+                      }}
+                      placeholder="Enter your password"
+                      required
+                      className="w-full px-3.5 py-2 rounded-xl border border-white/25 bg-slate-950/80 text-white placeholder:text-slate-400 focus:border-amber-300 focus:outline-none text-xs font-bold"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className={`w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r ${currentPortalDef.buttonGradient} text-xs font-black uppercase tracking-wider shadow-lg hover:opacity-95 transition cursor-pointer`}
+                  >
+                    {isSubmitting ? "Verifying Access..." : "Login"}
+                  </button>
+                </>
+              )
+            ) : (
+              <>
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-200 mb-1">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={emailInput}
+                    onChange={(e) => {
+                      setEmailInput(e.target.value);
+                      if (errorMsg) setErrorMsg("");
+                    }}
+                    placeholder="Enter your email"
+                    required
+                    className="w-full px-3.5 py-2 rounded-xl border border-white/25 bg-slate-950/80 text-white placeholder:text-slate-400 focus:border-amber-300 focus:outline-none text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-200">
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowPasscode((prev) => !prev)}
+                      className="text-[10px] font-black text-amber-300 hover:underline cursor-pointer"
+                    >
+                      {showPasscode ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                  <input
+                    type={showPasscode ? "text" : "password"}
+                    value={passcode}
+                    onChange={(e) => {
+                      setPasscode(e.target.value);
+                      if (errorMsg) setErrorMsg("");
+                    }}
+                    placeholder="Enter your password"
+                    required
+                    className="w-full px-3.5 py-2 rounded-xl border border-white/25 bg-slate-950/80 text-white placeholder:text-slate-400 focus:border-amber-300 focus:outline-none text-xs font-bold"
+                  />
+                </div>
                 <button
-                  type="button"
-                  onClick={() => setShowPasscode((prev) => !prev)}
-                  className="text-[10px] font-black text-amber-300 hover:underline cursor-pointer"
+                  type="submit"
+                  disabled={isSubmitting}
+                  className={`w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r ${currentPortalDef.buttonGradient} text-xs font-black uppercase tracking-wider shadow-lg hover:opacity-95 transition cursor-pointer`}
                 >
-                  {showPasscode ? "Hide" : "Show"}
+                  {isSubmitting ? "Verifying Access..." : "Login"}
                 </button>
-              </div>
-              <input
-                type={showPasscode ? "text" : "password"}
-                value={passcode}
-                onChange={(e) => {
-                  setPasscode(e.target.value);
-                  if (errorMsg) setErrorMsg("");
-                }}
-                placeholder="Enter your password"
-                required
-                className="w-full px-3.5 py-2 rounded-xl border border-white/25 bg-slate-950/80 text-white placeholder:text-slate-400 focus:border-amber-300 focus:outline-none text-xs font-bold"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className={`w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r ${currentPortalDef.buttonGradient} text-xs font-black uppercase tracking-wider shadow-lg hover:opacity-95 transition cursor-pointer`}
-            >
-              {isSubmitting ? "Verifying Access..." : "Login"}
-            </button>
+              </>
+            )}
           </form>
         </>
       )}

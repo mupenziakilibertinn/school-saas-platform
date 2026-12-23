@@ -1,27 +1,29 @@
 "use client";
 
-import React, { Suspense, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { collection, doc, getDoc, getDocs } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 import OverviewRoom from "@/components/owner-dashboard/OverviewRoom";
+import AccountantRoom from "@/components/owner-dashboard/AccountantRoom";
+import LibraryRoom from "@/components/owner-dashboard/LibraryRoom";
 import SchoolSettingsRoom from "@/components/owner-dashboard/SchoolSettingsRoom";
 import StaffManagementRoom from "@/components/owner-dashboard/StaffManagementRoom";
 import StudentRegistrationRoom from "@/components/owner-dashboard/StudentRegistrationRoom";
 import TimetableRoom from "@/components/owner-dashboard/TimetableRoom";
-import AcademicControlRoom from "@/components/owner-dashboard/AcademicControlRoom";
 import MarkAnalysisRoom from "@/components/owner-dashboard/MarkAnalysisRoom";
 import PromotionRepeatRoom from "@/components/owner-dashboard/PromotionRepeatRoom";
 import ReportCardRoom from "@/components/owner-dashboard/ReportCardRoom";
 
 type OwnerTab =
   | "overview"
+  | "accountant"
+  | "library"
   | "staff"
   | "students"
   | "timetable"
   | "promotion"
-  | "academic"
   | "analysis"
   | "reports"
   | "settings";
@@ -31,6 +33,7 @@ interface TabItem {
   label: string;
   activeTitle: string;
   icon: string;
+  isSystemGroup?: boolean;
 }
 
 function cleanCompact(val: unknown): string {
@@ -68,11 +71,14 @@ function OwnerDashboardContent() {
   const [isRoomsMenuOpen, setIsRoomsMenuOpen] = useState<boolean>(false);
   const [authorized, setAuthorized] = useState<boolean>(false);
   const [firebaseSignedIn, setFirebaseSignedIn] = useState<boolean>(false);
-  const [schoolName, setSchoolName] = useState<string>("New Generation School");
+  const [schoolName, setSchoolName] = useState<string>("");
   const [schoolLogo, setSchoolLogo] = useState<string>("");
   const [displayCode, setDisplayCode] = useState<string>(
-    rawSchoolId.toLowerCase() || "new-generation-school"
+    rawSchoolId.toLowerCase() || ""
   );
+
+  const roomsDrawerRef = useRef<HTMLElement | null>(null);
+  const roomsToggleBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -80,6 +86,24 @@ function OwnerDashboardContent() {
     });
     return () => unsubscribe();
   }, []);
+
+  // Close the rooms menu when clicking anywhere outside the drawer (on large screens or open room)
+  useEffect(() => {
+    if (!isRoomsMenuOpen) return;
+
+    const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      const clickedInsideDrawer = roomsDrawerRef.current?.contains(target);
+      const clickedToggleButton = roomsToggleBtnRef.current?.contains(target);
+      if (!clickedInsideDrawer && !clickedToggleButton) {
+        setIsRoomsMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [isRoomsMenuOpen]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -181,8 +205,9 @@ function OwnerDashboardContent() {
 
       const storedName =
         matchedTenant.schoolName ||
+        matchedTenant.name ||
         readSchoolKey("school_name") ||
-        "New Generation School";
+        canonicalSlug.toUpperCase();
 
       const storedLogo =
         matchedTenant.logoUrl ||
@@ -208,13 +233,24 @@ function OwnerDashboardContent() {
 
   if (!authorized) return null;
 
-  // School Settings is strictly last on the list
-  const roomsList: TabItem[] = [
+  const operationalRooms: TabItem[] = [
     {
       key: "overview",
       label: "Dashboard Overview",
       activeTitle: "EXECUTIVE WELCOME & OVERVIEW",
       icon: "🏠",
+    },
+    {
+      key: "accountant",
+      label: "Accountant & Billing",
+      activeTitle: "ACCOUNTANT, FEES & FINANCE",
+      icon: "💳",
+    },
+    {
+      key: "library",
+      label: "Library & Catalog",
+      activeTitle: "SCHOOL LIBRARY & BOOK LOANS",
+      icon: "📚",
     },
     {
       key: "staff",
@@ -241,12 +277,6 @@ function OwnerDashboardContent() {
       icon: "🔄",
     },
     {
-      key: "academic",
-      label: "Academic Year & Terms",
-      activeTitle: "ACADEMIC YEAR & TERMS",
-      icon: "📚",
-    },
-    {
       key: "analysis",
       label: "Mark Analysis",
       activeTitle: "MARK ANALYSIS & PERFORMANCE",
@@ -258,15 +288,18 @@ function OwnerDashboardContent() {
       activeTitle: "REPORT CARDS & PRINTING",
       icon: "📄",
     },
-    {
-      key: "settings",
-      label: "School Settings",
-      activeTitle: "SCHOOL SETTINGS & IDENTITY",
-      icon: "⚙️",
-    },
   ];
 
-  const currentTab = roomsList.find((t) => t.key === activeTab) || roomsList[0];
+  const settingsRoom: TabItem = {
+    key: "settings",
+    label: "School Settings",
+    activeTitle: "SCHOOL SETTINGS & IDENTITY",
+    icon: "⚙️",
+    isSystemGroup: true,
+  };
+
+  const allRooms = [...operationalRooms, settingsRoom];
+  const currentTab = allRooms.find((t) => t.key === activeTab) || operationalRooms[0];
 
   const handleSelectRoom = (key: OwnerTab) => {
     setActiveTab(key);
@@ -287,9 +320,12 @@ function OwnerDashboardContent() {
 
   return (
     <div className="min-h-screen flex bg-gradient-to-b from-[#94a3b8] to-[#cbd5e1] text-slate-900">
-      {/* ROOMS PANEL: ONLY SHOWN AFTER CLICKING "ROOMS MENU", AND HIDDEN AGAIN WHEN A ROOM IS CLICKED */}
+      {/* ROOMS PANEL: SHOWN AFTER CLICKING "ROOMS MENU", AND HIDDEN ON ROOM SELECTION OR OUTSIDE CLICK */}
       {isRoomsMenuOpen && (
-        <aside className="w-64 shrink-0 bg-[#0b132b] text-white flex flex-col justify-between p-4 border-r border-slate-800 h-screen sticky top-0 z-40">
+        <aside
+          ref={roomsDrawerRef}
+          className="w-64 shrink-0 bg-[#0b132b] text-white flex flex-col justify-between p-4 border-r border-slate-800 h-screen sticky top-0 z-40 shadow-2xl"
+        >
           <div className="flex flex-col min-h-0 flex-1 space-y-3">
             <div className="px-1 pt-1 border-b border-slate-800 pb-3 shrink-0 flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -310,25 +346,56 @@ function OwnerDashboardContent() {
               </button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-2">
-              {roomsList.map((room) => {
-                const isActive = activeTab === room.key;
-                return (
-                  <button
-                    key={room.key}
-                    type="button"
-                    onClick={() => handleSelectRoom(room.key)}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-extrabold text-left transition cursor-pointer ${
-                      isActive
-                        ? "bg-amber-500 text-slate-950 shadow-md"
-                        : "bg-[#14213d] hover:bg-[#1d2f54] text-slate-100"
-                    }`}
-                  >
-                    <span className="text-sm shrink-0">{room.icon}</span>
-                    <span className="truncate">{room.label}</span>
-                  </button>
-                );
-              })}
+            <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-3">
+              {/* Operational Rooms */}
+              <div className="space-y-1.5">
+                <div className="px-2 text-[10px] font-black uppercase tracking-wider text-sky-300/80">
+                  School Rooms
+                </div>
+                {operationalRooms.map((room) => {
+                  const isActive = activeTab === room.key;
+                  return (
+                    <button
+                      key={room.key}
+                      type="button"
+                      onClick={() => handleSelectRoom(room.key)}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-extrabold text-left transition cursor-pointer ${
+                        isActive
+                          ? "bg-amber-500 text-slate-950 shadow-md"
+                          : "bg-[#14213d] hover:bg-[#1d2f54] text-slate-100"
+                      }`}
+                    >
+                      <span className="text-sm shrink-0">{room.icon}</span>
+                      <span className="truncate">{room.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Isolated System / Configuration Group */}
+              <div className="pt-3 mt-2 border-t border-slate-700/90 space-y-1.5">
+                <div className="px-2 flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-amber-300/80">
+                  <span>System Control</span>
+                  <span>🔒</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectRoom(settingsRoom.key)}
+                  className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-extrabold text-left border transition cursor-pointer ${
+                    activeTab === settingsRoom.key
+                      ? "bg-amber-500 text-slate-950 border-amber-300 shadow-md"
+                      : "bg-slate-900/90 hover:bg-slate-800 text-slate-300 border-slate-700/80"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-sm shrink-0">{settingsRoom.icon}</span>
+                    <span className="truncate">{settingsRoom.label}</span>
+                  </span>
+                  <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-amber-300/90 shrink-0">
+                    Config
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -336,7 +403,7 @@ function OwnerDashboardContent() {
             <button
               type="button"
               onClick={handleSignOut}
-              className="w-full px-3.5 py-2 rounded-xl text-xs font-extrabold bg-[#14213d] hover:bg-rose-600 text-slate-200 hover:text-white transition cursor-pointer"
+              className="w-full px-3.5 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition cursor-pointer"
             >
               Sign Out
             </button>
@@ -351,6 +418,7 @@ function OwnerDashboardContent() {
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <button
+                ref={roomsToggleBtnRef}
                 type="button"
                 onClick={() => setIsRoomsMenuOpen((prev) => !prev)}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 text-xs font-black uppercase tracking-wider shadow-md hover:brightness-105 transition cursor-pointer border border-amber-300"
@@ -389,11 +457,12 @@ function OwnerDashboardContent() {
         <div className="max-w-7xl mx-auto p-4 sm:p-6">
           <section>
             {activeTab === "overview" && <OverviewRoom />}
+            {activeTab === "accountant" && <AccountantRoom schoolId={displayCode || cleanId} />}
+            {activeTab === "library" && <LibraryRoom schoolId={displayCode || cleanId} />}
             {activeTab === "staff" && <StaffManagementRoom />}
             {activeTab === "students" && <StudentRegistrationRoom />}
             {activeTab === "timetable" && <TimetableRoom />}
             {activeTab === "promotion" && <PromotionRepeatRoom />}
-            {activeTab === "academic" && <AcademicControlRoom />}
             {activeTab === "analysis" && <MarkAnalysisRoom />}
             {activeTab === "reports" && <ReportCardRoom />}
             {activeTab === "settings" && <SchoolSettingsRoom />}
