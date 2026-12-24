@@ -81,40 +81,50 @@ function SchoolTeacherDashboardContent() {
   useEffect(() => {
     if (typeof window === "undefined" || !schoolId) return;
 
+    let cancelled = false;
     const { canonicalKey, candidateKeys } = getAllSchoolStorageKeys(rawSchoolId);
     const allowedCompacts = new Set(
       [...candidateKeys, schoolId, rawSchoolId].map((k) => cleanCompact(k))
     );
 
     const rawSession = readMergedSchoolValue(rawSchoolId, ["teacher_session"]);
+    const targetHref = resolveTeacherLoginHref(canonicalKey, schoolId, rawSchoolId);
 
-    if (rawSession) {
-      try {
-        const parsed: TeacherSession = JSON.parse(rawSession);
-        const sessionSchoolCompact = cleanCompact(parsed?.schoolId || canonicalKey);
+    queueMicrotask(() => {
+      if (cancelled) return;
 
-        if (
-          parsed &&
-          parsed.teacherId &&
-          (!parsed.schoolId || allowedCompacts.has(sessionSchoolCompact))
-        ) {
-          setSession(parsed);
+      if (rawSession) {
+        try {
+          const parsed: TeacherSession = JSON.parse(rawSession);
+          const sessionSchoolCompact = cleanCompact(parsed?.schoolId || canonicalKey);
 
-          const cleanTeacher = norm(parsed.teacherId || parsed.teacherName);
-          const welcomePref = readMergedSchoolValue(rawSchoolId, [
-            `teacher_welcome_enabled_${cleanTeacher}`,
-          ]);
-          setActiveSection(welcomePref === "false" ? "marks" : "welcome");
+          if (
+            parsed &&
+            parsed.teacherId &&
+            (!parsed.schoolId || allowedCompacts.has(sessionSchoolCompact))
+          ) {
+            setSession(parsed);
 
-          setIsChecking(false);
-          return;
+            const cleanTeacher = norm(parsed.teacherId || parsed.teacherName);
+            const welcomePref = readMergedSchoolValue(rawSchoolId, [
+              `teacher_welcome_enabled_${cleanTeacher}`,
+            ]);
+            setActiveSection(welcomePref === "false" ? "marks" : "welcome");
+            setIsChecking(false);
+            return;
+          }
+        } catch {
+          // fall through to login redirect
         }
-      } catch {
-        // fall through to login redirect
       }
-    }
 
-    router.replace(resolveTeacherLoginHref(canonicalKey, schoolId, rawSchoolId));
+      setIsChecking(false);
+      router.replace(targetHref);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [rawSchoolId, schoolId, router]);
 
   const handleLogout = useCallback(() => {

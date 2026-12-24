@@ -1,5 +1,6 @@
 "use client";
-import React, { useState, useEffect, useMemo } from "react";
+
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { signInWithEmailAndPassword } from "firebase/auth";
 import { collection, doc, getDoc, getDocs } from "firebase/firestore";
@@ -55,6 +56,16 @@ interface RegisteredAccountantRecord {
   password: string;
   status: "active" | "inactive";
   permissions?: AccountantPermissions;
+}
+
+type RawRecord = Record<string, unknown>;
+
+interface TeacherAllocationRecord {
+  teacherId?: string | number;
+  teacherName?: string;
+  classStream?: string;
+  subjectName?: string;
+  level?: string;
 }
 
 export const PORTAL_DEFINITIONS: PortalDefinition[] = [
@@ -124,7 +135,17 @@ function normalizePhoneDigits(raw?: string): string {
     .trim();
 }
 
-function mapRawStaffMember(s: any, idx: number): StaffMember {
+function asStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value === "string" || typeof value === "number") {
+    return splitList(String(value));
+  }
+  return [];
+}
+
+function mapRawStaffMember(raw: unknown, idx: number): StaffMember {
+  const s: RawRecord =
+    raw && typeof raw === "object" ? (raw as RawRecord) : {};
   const rawCls =
     s.assignedClassStream ??
     s.assignedClass ??
@@ -136,7 +157,8 @@ function mapRawStaffMember(s: any, idx: number): StaffMember {
     ? s.levels
     : Array.isArray(s.assignedLevels)
     ? s.assignedLevels
-    : splitList(s.assignedLevels ?? s.levels ?? "");
+    : splitList(String(s.assignedLevels ?? s.levels ?? ""));
+
   return {
     id: String(s.id ?? `staff_${idx}`),
     name: String(s.name ?? s.fullName ?? `Staff ${idx + 1}`),
@@ -155,7 +177,7 @@ function mapRawStaffMember(s: any, idx: number): StaffMember {
     assignedLevels: rawLevels.map(String),
     assignedSubjects: Array.isArray(s.assignedSubjects)
       ? s.assignedSubjects.map(String)
-      : splitList(
+      : asStringArray(
           s.assignedSubjects ?? s.subjects ?? s.lesson ?? s.lessons ?? ""
         ),
     idNumber: String(s.idNumber ?? s.staffCode ?? s.code ?? `STF-${100 + idx}`),
@@ -163,25 +185,29 @@ function mapRawStaffMember(s: any, idx: number): StaffMember {
 }
 
 function mapRawAccountantRecord(
-  raw: any,
+  raw: unknown,
   docId?: string
 ): RegisteredAccountantRecord | null {
   if (!raw || typeof raw !== "object") return null;
-  const email = String(raw.emailOrUsername || raw.email || "").trim();
-  const phone = String(raw.phone || raw.phoneNumber || "").trim();
+  const record = raw as RawRecord;
+  const email = String(record.emailOrUsername || record.email || "").trim();
+  const phone = String(record.phone || record.phoneNumber || "").trim();
   const fullName = String(
-    raw.fullName || raw.name || email || "School Accountant"
+    record.fullName || record.name || email || "School Accountant"
   ).trim();
   if (!email && !phone) return null;
+
   return {
-    id: String(raw.id || docId || email || phone),
+    id: String(record.id || docId || email || phone),
     fullName,
     email,
     phone,
-    roleTitle: String(raw.roleTitle || raw.role || "School Accountant").trim(),
-    password: String(raw.accountantPassword ?? raw.password ?? ""),
-    status: raw.status === "inactive" ? "inactive" : "active",
-    permissions: raw.permissions as AccountantPermissions | undefined,
+    roleTitle: String(
+      record.roleTitle || record.role || "School Accountant"
+    ).trim(),
+    password: String(record.accountantPassword ?? record.password ?? ""),
+    status: record.status === "inactive" ? "inactive" : "active",
+    permissions: record.permissions as AccountantPermissions | undefined,
   };
 }
 
@@ -195,13 +221,17 @@ export default function SchoolGrandLogin({
     [schoolId]
   );
   const isSuperAdminSlug = isReservedAdminSlug(requestedCode);
-  const [isCheckingRegistry, setIsCheckingRegistry] = useState<boolean>(true);
+
+  const [isCheckingRegistry, setIsCheckingRegistry] = useState<boolean>(
+    !isSuperAdminSlug
+  );
   const [isRegisteredSchool, setIsRegisteredSchool] = useState<boolean>(false);
   const [matchedTenant, setMatchedTenant] =
     useState<SuperAdminTenantRecord | null>(null);
   const [canonicalSchoolId, setCanonicalSchoolId] = useState<string>(() =>
     cleanText(requestedCode).replace(/\s+/g, "")
   );
+
   const [roleStepOpen, setRoleStepOpen] = useState<boolean>(false);
   const [selectedPortal, setSelectedPortal] = useState<PortalRoleKey | null>(
     null
@@ -218,7 +248,7 @@ export default function SchoolGrandLogin({
   const [registeredAccountants, setRegisteredAccountants] = useState<
     RegisteredAccountantRecord[]
   >([]);
-  // Two-step Finance login state (Step 1: email -> Step 2: phone + password)
+
   const [financeStep, setFinanceStep] = useState<"email" | "verify">("email");
   const [verifiedAccountant, setVerifiedAccountant] =
     useState<RegisteredAccountantRecord | null>(null);
@@ -229,38 +259,40 @@ export default function SchoolGrandLogin({
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  const resetFinanceTwoStep = () => {
+  const resetFinanceTwoStep = useCallback(() => {
     setFinanceStep("email");
     setVerifiedAccountant(null);
     setFinancePhoneInput("");
     setPasscode("");
     setShowPasscode(false);
-  };
+  }, []);
 
   useEffect(() => {
-    setSelectedPortal(null);
-    setEmailInput("");
-    resetFinanceTwoStep();
-    setErrorMsg("");
-  }, [initialPortal]);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setSelectedPortal(null);
+      setEmailInput("");
+      resetFinanceTwoStep();
+      setErrorMsg("");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPortal, resetFinanceTwoStep]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (isSuperAdminSlug) {
-      setIsRegisteredSchool(false);
-      setMatchedTenant(null);
-      setIsCheckingRegistry(false);
-      return;
-    }
+    if (typeof window === "undefined" || isSuperAdminSlug) return;
+
     let cancelled = false;
     async function loadSchoolRegistry() {
-      setIsCheckingRegistry(true);
       const { canonicalKey, matchedTenant: localTenant } =
         getAllSchoolStorageKeys(requestedCode);
       let foundTenant: SuperAdminTenantRecord | null = localTenant || null;
       const slugCandidate = cleanText(
         foundTenant?.tenantCode || canonicalKey || requestedCode
       ).replace(/\s+/g, "");
+
       if (slugCandidate) {
         try {
           const schoolSnap = await getDoc(doc(db, "schools", slugCandidate));
@@ -293,6 +325,7 @@ export default function SchoolGrandLogin({
           // Use local tenant fallback if Firestore read is unavailable
         }
       }
+
       if (cancelled) return;
       if (!foundTenant) {
         setMatchedTenant(null);
@@ -300,6 +333,7 @@ export default function SchoolGrandLogin({
         setIsCheckingRegistry(false);
         return;
       }
+
       setMatchedTenant(foundTenant);
       setIsRegisteredSchool(true);
       const activeSlug = cleanText(
@@ -330,17 +364,25 @@ export default function SchoolGrandLogin({
           readMergedSchoolValue(requestedCode, ["school_email"]) ||
           "",
       });
-      const mergedRawStaff = readMergedSchoolArray<any>(
+
+      const mergedRawStaff = readMergedSchoolArray<RawRecord>(
         requestedCode,
         ["school_staff_directory", "school_teachers", "school_staff"],
         (item) =>
           cleanText(
-            item?.email || item?.idNumber || item?.code || item?.id || item?.name
+            String(
+              item?.email ||
+                item?.idNumber ||
+                item?.code ||
+                item?.id ||
+                item?.name ||
+                ""
+            )
           ) || JSON.stringify(item)
       );
       let mappedStaff: StaffMember[] =
         mergedRawStaff.length > 0 ? mergedRawStaff.map(mapRawStaffMember) : [];
-      // Load registered accountants from localStorage and Firestore
+
       const accMap = new Map<string, RegisteredAccountantRecord>();
       const localAccKeys = [
         `school_accountants_${activeSlug}`,
@@ -351,7 +393,7 @@ export default function SchoolGrandLogin({
         try {
           const rawAcc = localStorage.getItem(storageKey);
           if (!rawAcc) continue;
-          const parsedAcc = JSON.parse(rawAcc);
+          const parsedAcc: unknown = JSON.parse(rawAcc);
           if (Array.isArray(parsedAcc)) {
             parsedAcc.forEach((item) => {
               const mapped = mapRawAccountantRecord(item);
@@ -361,8 +403,11 @@ export default function SchoolGrandLogin({
               }
             });
           }
-        } catch {}
+        } catch {
+          // ignore malformed local accountant cache
+        }
       }
+
       if (activeSlug) {
         try {
           const staffSnap = await getDocs(
@@ -392,6 +437,7 @@ export default function SchoolGrandLogin({
         } catch {
           // Keep local staff list
         }
+
         try {
           const accSnap = await getDocs(
             collection(db, "schools", activeSlug, "accountants")
@@ -409,12 +455,14 @@ export default function SchoolGrandLogin({
           // Keep local accountants list
         }
       }
+
       if (!cancelled) {
         setSchoolStaff(mappedStaff);
         setRegisteredAccountants(Array.from(accMap.values()));
         setIsCheckingRegistry(false);
       }
     }
+
     loadSchoolRegistry();
     return () => {
       cancelled = true;
@@ -462,7 +510,7 @@ export default function SchoolGrandLogin({
       );
       return;
     }
-    // 3A. FINANCE / BURSAR TWO-STEP AUTHENTICATION
+
     if (selectedPortal === "finance") {
       const typedEmail = cleanText(emailInput);
       if (financeStep === "email") {
@@ -491,6 +539,7 @@ export default function SchoolGrandLogin({
         setFinanceStep("verify");
         return;
       }
+
       if (
         !verifiedAccountant ||
         cleanText(verifiedAccountant.email) !== typedEmail
@@ -500,6 +549,7 @@ export default function SchoolGrandLogin({
         setErrorMsg("Please check your email well and try again.");
         return;
       }
+
       const freshAccountant =
         registeredAccountants.find(
           (acc) => cleanText(acc.email) === typedEmail
@@ -510,6 +560,7 @@ export default function SchoolGrandLogin({
         );
         return;
       }
+
       const enteredPhone = normalizePhoneDigits(financePhoneInput);
       const registeredPhone = normalizePhoneDigits(freshAccountant.phone);
       const registeredPassword = String(freshAccountant.password || "");
@@ -525,6 +576,7 @@ export default function SchoolGrandLogin({
         );
         return;
       }
+
       setIsSubmitting(true);
       try {
         const financeSession = {
@@ -561,20 +613,25 @@ export default function SchoolGrandLogin({
       setErrorMsg(GENERIC_AUTH_ERROR);
       return;
     }
+
     setIsSubmitting(true);
     let firebaseAuthSucceeded = false;
     let firebaseAuthErrorCode = "";
+
     try {
       if (rawEmail.includes("@")) {
         try {
           await signInWithEmailAndPassword(auth, rawEmail, passcode);
           firebaseAuthSucceeded = true;
-        } catch (authErr: any) {
+        } catch (authErr: unknown) {
           firebaseAuthSucceeded = false;
-          firebaseAuthErrorCode = String(authErr?.code || "");
+          firebaseAuthErrorCode =
+            typeof authErr === "object" && authErr !== null && "code" in authErr
+              ? String((authErr as { code?: unknown }).code || "")
+              : "";
         }
       }
-      // 1. OWNER / ADMIN PORTAL AUTHENTICATION
+
       if (selectedPortal === "owner") {
         const tenantEmail = cleanText(matchedTenant.ownerEmail);
         const tenantPhoneCompact = cleanCompact(matchedTenant.ownerPhone);
@@ -610,6 +667,7 @@ export default function SchoolGrandLogin({
         const localCredentialValid =
           Boolean(adminStaffMatch || matchesSuperAdminOwner) &&
           (!expectedPass || passcode.trim() === expectedPass);
+
         if (!firebaseAuthSucceeded && !localCredentialValid) {
           setErrorMsg(
             firebaseAuthErrorCode
@@ -618,6 +676,7 @@ export default function SchoolGrandLogin({
           );
           return;
         }
+
         const ownerSession = {
           schoolId: canonicalSchoolId,
           tenantCode: matchedTenant.tenantCode,
@@ -640,7 +699,7 @@ export default function SchoolGrandLogin({
         router.push(currentPortalDef.redirectPath(canonicalSchoolId));
         return;
       }
-      // 2. TEACHER PORTAL AUTHENTICATION
+
       if (selectedPortal === "teacher") {
         const matchedTeacher = schoolStaff.find(
           (m) => cleanText(m.email) === typedEmail
@@ -652,6 +711,7 @@ export default function SchoolGrandLogin({
           Boolean(matchedTeacher) &&
           Boolean(registeredPassword) &&
           passcode.trim() === registeredPassword;
+
         if (!firebaseAuthSucceeded && !localTeacherValid) {
           if (!matchedTeacher && !firebaseAuthErrorCode) {
             setErrorMsg(
@@ -664,6 +724,7 @@ export default function SchoolGrandLogin({
           }
           return;
         }
+
         const resolvedLevelSet = new Set<LevelKey>();
         for (const rawLvl of matchedTeacher?.assignedLevels || []) {
           const parsed = parseLevelKey(rawLvl);
@@ -673,29 +734,31 @@ export default function SchoolGrandLogin({
           const parsed = parseLevelKey(cls);
           if (parsed) resolvedLevelSet.add(parsed);
         }
+
         const mergedClasses = new Set<string>(
           matchedTeacher?.assignedClasses || []
         );
         const mergedSubjects = new Set<string>(
           matchedTeacher?.assignedSubjects || []
         );
+
         try {
           const rawAlloc = readMergedSchoolValue(requestedCode, [
             "school_teacher_allocations",
           ]);
           if (rawAlloc) {
-            const parsedAlloc = JSON.parse(rawAlloc);
+            const parsedAlloc: unknown = JSON.parse(rawAlloc);
             if (Array.isArray(parsedAlloc)) {
-              parsedAlloc
+              (parsedAlloc as TeacherAllocationRecord[])
                 .filter(
-                  (a: any) =>
+                  (a) =>
                     (matchedTeacher &&
                       String(a.teacherId) === String(matchedTeacher.id)) ||
                     (matchedTeacher?.name &&
                       norm(String(a.teacherName || "")) ===
                         norm(matchedTeacher.name))
                 )
-                .forEach((a: any) => {
+                .forEach((a) => {
                   if (a.classStream) mergedClasses.add(String(a.classStream));
                   if (a.subjectName) mergedSubjects.add(String(a.subjectName));
                   const allocLvl = parseLevelKey(String(a.level || ""));
@@ -703,20 +766,29 @@ export default function SchoolGrandLogin({
                 });
             }
           }
-        } catch {}
+        } catch {
+          // ignore malformed allocation cache
+        }
+
         if (resolvedLevelSet.size === 0) {
           try {
             const rawLvls = readMergedSchoolValue(requestedCode, [
               "school_levels_v2",
             ]);
             if (rawLvls) {
-              const parsedLvls = JSON.parse(rawLvls);
+              const parsedLvls = JSON.parse(rawLvls) as Record<
+                string,
+                { enabled?: boolean }
+              >;
               (Object.keys(LEVEL_LABELS) as LevelKey[]).forEach((k) => {
                 if (parsedLvls?.[k]?.enabled) resolvedLevelSet.add(k);
               });
             }
-          } catch {}
+          } catch {
+            // ignore malformed levels cache
+          }
         }
+
         const teacherSession: TeacherSession = {
           schoolId: canonicalSchoolId,
           schoolName: identity.schoolName,
@@ -740,7 +812,7 @@ export default function SchoolGrandLogin({
         router.push(currentPortalDef.redirectPath(canonicalSchoolId));
         return;
       }
-      // 3B. LIBRARY PORTAL
+
       const matchedStaff = schoolStaff.find(
         (m) => cleanText(m.email) === typedEmail
       );
@@ -749,6 +821,7 @@ export default function SchoolGrandLogin({
         Boolean(matchedStaff) &&
         Boolean(expectedPass) &&
         passcode.trim() === expectedPass;
+
       if (!firebaseAuthSucceeded && !localStaffValid) {
         setErrorMsg(
           firebaseAuthErrorCode
@@ -757,6 +830,7 @@ export default function SchoolGrandLogin({
         );
         return;
       }
+
       const deptSession = {
         schoolId: canonicalSchoolId,
         schoolName: identity.schoolName,
@@ -937,7 +1011,6 @@ export default function SchoolGrandLogin({
     </div>
   );
 
-  // STEP 1: Welcome + Big Blue School Name + Motto + Login button
   if (!roleStepOpen) {
     return (
       <div className={shellBackgroundClass}>
@@ -965,7 +1038,6 @@ export default function SchoolGrandLogin({
     );
   }
 
-  // STEP 2: Tightly Packed Header + 4 colorful role buttons ("Log in as")
   if (!selectedPortal) {
     return (
       <div className={shellBackgroundClass}>
@@ -1020,7 +1092,6 @@ export default function SchoolGrandLogin({
 
   const isFinanceTwoStep = selectedPortal === "finance";
 
-  // STEP 3: Tightly Packed Header + Credentials form
   return (
     <div className={shellBackgroundClass}>
       {renderStyles()}
