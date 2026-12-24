@@ -218,13 +218,11 @@ export default function SchoolGrandLogin({
   const [registeredAccountants, setRegisteredAccountants] = useState<
     RegisteredAccountantRecord[]
   >([]);
-
   // Two-step Finance login state (Step 1: email -> Step 2: phone + password)
   const [financeStep, setFinanceStep] = useState<"email" | "verify">("email");
   const [verifiedAccountant, setVerifiedAccountant] =
     useState<RegisteredAccountantRecord | null>(null);
   const [financePhoneInput, setFinancePhoneInput] = useState<string>("");
-
   const [emailInput, setEmailInput] = useState<string>("");
   const [passcode, setPasscode] = useState<string>("");
   const [showPasscode, setShowPasscode] = useState<boolean>(false);
@@ -332,7 +330,6 @@ export default function SchoolGrandLogin({
           readMergedSchoolValue(requestedCode, ["school_email"]) ||
           "",
       });
-
       const mergedRawStaff = readMergedSchoolArray<any>(
         requestedCode,
         ["school_staff_directory", "school_teachers", "school_staff"],
@@ -343,7 +340,6 @@ export default function SchoolGrandLogin({
       );
       let mappedStaff: StaffMember[] =
         mergedRawStaff.length > 0 ? mergedRawStaff.map(mapRawStaffMember) : [];
-
       // Load registered accountants from localStorage and Firestore
       const accMap = new Map<string, RegisteredAccountantRecord>();
       const localAccKeys = [
@@ -367,7 +363,6 @@ export default function SchoolGrandLogin({
           }
         } catch {}
       }
-
       if (activeSlug) {
         try {
           const staffSnap = await getDocs(
@@ -397,7 +392,6 @@ export default function SchoolGrandLogin({
         } catch {
           // Keep local staff list
         }
-
         try {
           const accSnap = await getDocs(
             collection(db, "schools", activeSlug, "accountants")
@@ -415,7 +409,6 @@ export default function SchoolGrandLogin({
           // Keep local accountants list
         }
       }
-
       if (!cancelled) {
         setSchoolStaff(mappedStaff);
         setRegisteredAccountants(Array.from(accMap.values()));
@@ -469,11 +462,9 @@ export default function SchoolGrandLogin({
       );
       return;
     }
-
     // 3A. FINANCE / BURSAR TWO-STEP AUTHENTICATION
     if (selectedPortal === "finance") {
       const typedEmail = cleanText(emailInput);
-
       if (financeStep === "email") {
         if (!typedEmail) {
           setErrorMsg("Please check your email well and enter a valid email.");
@@ -500,8 +491,6 @@ export default function SchoolGrandLogin({
         setFinanceStep("verify");
         return;
       }
-
-      // Step 2: verify email still matches, then strictly match phone number and password
       if (
         !verifiedAccountant ||
         cleanText(verifiedAccountant.email) !== typedEmail
@@ -511,23 +500,19 @@ export default function SchoolGrandLogin({
         setErrorMsg("Please check your email well and try again.");
         return;
       }
-
       const freshAccountant =
         registeredAccountants.find(
           (acc) => cleanText(acc.email) === typedEmail
         ) || verifiedAccountant;
-
       if (freshAccountant.status === "inactive") {
         setErrorMsg(
           "This accountant account is deactivated. Please contact the admin."
         );
         return;
       }
-
       const enteredPhone = normalizePhoneDigits(financePhoneInput);
       const registeredPhone = normalizePhoneDigits(freshAccountant.phone);
       const registeredPassword = String(freshAccountant.password || "");
-
       if (
         !enteredPhone ||
         !registeredPhone ||
@@ -540,7 +525,6 @@ export default function SchoolGrandLogin({
         );
         return;
       }
-
       setIsSubmitting(true);
       try {
         const financeSession = {
@@ -579,13 +563,15 @@ export default function SchoolGrandLogin({
     }
     setIsSubmitting(true);
     let firebaseAuthSucceeded = false;
+    let firebaseAuthErrorCode = "";
     try {
       if (rawEmail.includes("@")) {
         try {
           await signInWithEmailAndPassword(auth, rawEmail, passcode);
           firebaseAuthSucceeded = true;
-        } catch {
+        } catch (authErr: any) {
           firebaseAuthSucceeded = false;
+          firebaseAuthErrorCode = String(authErr?.code || "");
         }
       }
       // 1. OWNER / ADMIN PORTAL AUTHENTICATION
@@ -625,7 +611,11 @@ export default function SchoolGrandLogin({
           Boolean(adminStaffMatch || matchesSuperAdminOwner) &&
           (!expectedPass || passcode.trim() === expectedPass);
         if (!firebaseAuthSucceeded && !localCredentialValid) {
-          setErrorMsg(GENERIC_AUTH_ERROR);
+          setErrorMsg(
+            firebaseAuthErrorCode
+              ? `${GENERIC_AUTH_ERROR} (${firebaseAuthErrorCode})`
+              : GENERIC_AUTH_ERROR
+          );
           return;
         }
         const ownerSession = {
@@ -660,9 +650,18 @@ export default function SchoolGrandLogin({
         ).trim();
         const localTeacherValid =
           Boolean(matchedTeacher) &&
-          (!registeredPassword || passcode.trim() === registeredPassword);
+          Boolean(registeredPassword) &&
+          passcode.trim() === registeredPassword;
         if (!firebaseAuthSucceeded && !localTeacherValid) {
-          setErrorMsg(GENERIC_AUTH_ERROR);
+          if (!matchedTeacher && !firebaseAuthErrorCode) {
+            setErrorMsg(
+              `${GENERIC_AUTH_ERROR} (No teacher record loaded for "${canonicalSchoolId}"—check Firestore staff sync.)`
+            );
+          } else if (firebaseAuthErrorCode) {
+            setErrorMsg(`${GENERIC_AUTH_ERROR} (${firebaseAuthErrorCode})`);
+          } else {
+            setErrorMsg(GENERIC_AUTH_ERROR);
+          }
           return;
         }
         const resolvedLevelSet = new Set<LevelKey>();
@@ -748,9 +747,14 @@ export default function SchoolGrandLogin({
       const expectedPass = String(matchedStaff?.password || "").trim();
       const localStaffValid =
         Boolean(matchedStaff) &&
-        (!expectedPass || passcode.trim() === expectedPass);
+        Boolean(expectedPass) &&
+        passcode.trim() === expectedPass;
       if (!firebaseAuthSucceeded && !localStaffValid) {
-        setErrorMsg(GENERIC_AUTH_ERROR);
+        setErrorMsg(
+          firebaseAuthErrorCode
+            ? `${GENERIC_AUTH_ERROR} (${firebaseAuthErrorCode})`
+            : GENERIC_AUTH_ERROR
+        );
         return;
       }
       const deptSession = {
