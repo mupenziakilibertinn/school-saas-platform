@@ -73,10 +73,12 @@ const PRODUCTION_APP_ORIGIN = "https://school-saas-platform-alpha.vercel.app";
 
 function getAppOrigin(originUrl?: string): string {
   const envUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+  if (envUrl) return envUrl;
+  if (PRODUCTION_APP_ORIGIN) return PRODUCTION_APP_ORIGIN;
   if (typeof window !== "undefined" && window.location?.origin) {
     return window.location.origin;
   }
-  return originUrl || envUrl || PRODUCTION_APP_ORIGIN;
+  return originUrl || "http://localhost:3000";
 }
 
 function getSchoolPortalUrl(
@@ -505,7 +507,7 @@ export default function SuperAdminDashboard() {
     return (
       pendingAction.checks.length +
       (pendingAction.requiredTypedPhrase ? 1 : 0) +
-      1
+      (pendingAction.dangerLevel !== "normal" ? 1 : 0)
     );
   }, [pendingAction]);
 
@@ -1401,6 +1403,43 @@ export default function SuperAdminDashboard() {
                 </button>
               </div>
             )}
+            <div className="text-[11px] font-bold flex flex-wrap gap-3 pt-1">
+              <span
+                className={
+                  allCheckboxChecksPassed
+                    ? "text-emerald-300"
+                    : "text-amber-300"
+                }
+              >
+                Checks: {checkedItems.filter(Boolean).length}/
+                {pendingAction.checks.length}
+                {allCheckboxChecksPassed ? " ✓" : ""}
+              </span>
+              {pendingAction.requiredTypedPhrase && (
+                <span
+                  className={
+                    typedPhraseMatches ? "text-emerald-300" : "text-amber-300"
+                  }
+                >
+                  Phrase:{" "}
+                  {typedPhraseMatches
+                    ? "Matched ✓"
+                    : `Type ${pendingAction.requiredTypedPhrase}`}
+                </span>
+              )}
+              {pendingAction.dangerLevel !== "normal" && (
+                <span
+                  className={
+                    confirmStepNumber === 2
+                      ? "text-emerald-300"
+                      : "text-amber-300"
+                  }
+                >
+                  Safety Arm:{" "}
+                  {confirmStepNumber === 2 ? "Armed ✓" : "Click Arm Final Step"}
+                </span>
+              )}
+            </div>
             <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-800">
               <button
                 type="button"
@@ -1703,7 +1742,6 @@ export default function SuperAdminDashboard() {
                 </div>
               </div>
             )}
-
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-900/90 p-4 sm:px-6 rounded-2xl border border-indigo-400/25">
               <div>
                 <h2 className="text-lg font-black text-white">
@@ -1722,7 +1760,6 @@ export default function SuperAdminDashboard() {
                 className="w-full sm:w-72 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:border-amber-300 focus:outline-none"
               />
             </div>
-
             {filteredSchools.length === 0 ? (
               <div className="rounded-3xl bg-slate-900/90 border border-indigo-400/25 p-10 text-center space-y-3">
                 <p className="text-sm font-bold text-slate-300">
