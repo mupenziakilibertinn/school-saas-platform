@@ -52,6 +52,18 @@ const PAGE_COPY: Record<
   },
 };
 
+function resolveTeacherLoginHref(
+  canonicalKey?: string,
+  fallbackSchoolId?: string,
+  fallbackRawSchoolId?: string
+): string {
+  const slug = (canonicalKey || fallbackSchoolId || fallbackRawSchoolId || "")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+
+  return slug ? `/${slug}/login?role=teacher` : "/login?role=teacher";
+}
+
 function SchoolTeacherDashboardContent() {
   const params = useParams<{ schoolId: string }>();
   const router = useRouter();
@@ -102,7 +114,7 @@ function SchoolTeacherDashboardContent() {
       }
     }
 
-    router.replace(`/${canonicalKey}/login?role=teacher`);
+    router.replace(resolveTeacherLoginHref(canonicalKey, schoolId, rawSchoolId));
   }, [rawSchoolId, schoolId, router]);
 
   const handleLogout = useCallback(() => {
@@ -113,8 +125,8 @@ function SchoolTeacherDashboardContent() {
       }
     }
     const { canonicalKey } = getAllSchoolStorageKeys(rawSchoolId);
-    router.push(`/${canonicalKey}/login?role=teacher`);
-  }, [rawSchoolId, router]);
+    router.replace(resolveTeacherLoginHref(canonicalKey, schoolId, rawSchoolId));
+  }, [rawSchoolId, schoolId, router]);
 
   if (isChecking || !session) {
     return (
