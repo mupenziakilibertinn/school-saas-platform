@@ -64,6 +64,25 @@ function resolveTeacherLoginHref(
   return slug ? `/${slug}/login?role=teacher` : "/login?role=teacher";
 }
 
+function readTeacherSessionRaw(
+  rawSchoolId: string,
+  candidateKeys: string[]
+): string {
+  const merged = readMergedSchoolValue(rawSchoolId, ["teacher_session"]);
+  if (merged) return merged;
+
+  for (const key of candidateKeys) {
+    if (!key) continue;
+    try {
+      const direct = localStorage.getItem(`teacher_session_${key}`);
+      if (direct) return direct;
+    } catch {
+      // Ignore storage read errors on restricted mobile browsers
+    }
+  }
+  return "";
+}
+
 function SchoolTeacherDashboardContent() {
   const params = useParams<{ schoolId: string }>();
   const router = useRouter();
@@ -82,30 +101,44 @@ function SchoolTeacherDashboardContent() {
     if (typeof window === "undefined" || !schoolId) return;
 
     let cancelled = false;
+    let retryTimer: number | undefined;
     const { canonicalKey, candidateKeys } = getAllSchoolStorageKeys(rawSchoolId);
     const allowedCompacts = new Set(
       [...candidateKeys, schoolId, rawSchoolId].map((k) => cleanCompact(k))
     );
+    const targetHref = resolveTeacherLoginHref(
+      canonicalKey,
+      schoolId,
+      rawSchoolId
+    );
 
-    const rawSession = readMergedSchoolValue(rawSchoolId, ["teacher_session"]);
-    const targetHref = resolveTeacherLoginHref(canonicalKey, schoolId, rawSchoolId);
-
-    queueMicrotask(() => {
+    const tryHydrate = (attempt: number) => {
       if (cancelled) return;
 
+      const rawSession = readTeacherSessionRaw(rawSchoolId, candidateKeys);
       if (rawSession) {
         try {
           const parsed: TeacherSession = JSON.parse(rawSession);
-          const sessionSchoolCompact = cleanCompact(parsed?.schoolId || canonicalKey);
+          const sessionSchoolCompact = cleanCompact(
+            parsed?.schoolId || canonicalKey
+          );
+          const hasIdentity = Boolean(parsed?.teacherId || parsed?.email);
 
           if (
             parsed &&
-            parsed.teacherId &&
+            hasIdentity &&
             (!parsed.schoolId || allowedCompacts.has(sessionSchoolCompact))
           ) {
-            setSession(parsed);
+            const hydratedSession: TeacherSession = {
+              ...parsed,
+              teacherId:
+                parsed.teacherId || `teacher_${norm(parsed.email || "user")}`,
+            };
+            setSession(hydratedSession);
 
-            const cleanTeacher = norm(parsed.teacherId || parsed.teacherName);
+            const cleanTeacher = norm(
+              hydratedSession.teacherId || hydratedSession.teacherName
+            );
             const welcomePref = readMergedSchoolValue(rawSchoolId, [
               `teacher_welcome_enabled_${cleanTeacher}`,
             ]);
@@ -114,16 +147,26 @@ function SchoolTeacherDashboardContent() {
             return;
           }
         } catch {
-          // fall through to login redirect
+          // Retry briefly before redirecting
         }
+      }
+
+      if (attempt < 3) {
+        retryTimer = window.setTimeout(() => tryHydrate(attempt + 1), 180);
+        return;
       }
 
       setIsChecking(false);
       router.replace(targetHref);
-    });
+    };
+
+    tryHydrate(0);
 
     return () => {
       cancelled = true;
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer);
+      }
     };
   }, [rawSchoolId, schoolId, router]);
 
@@ -131,7 +174,11 @@ function SchoolTeacherDashboardContent() {
     if (typeof window !== "undefined") {
       const { candidateKeys } = getAllSchoolStorageKeys(rawSchoolId);
       for (const k of candidateKeys) {
-        localStorage.removeItem(`teacher_session_${k}`);
+        try {
+          localStorage.removeItem(`teacher_session_${k}`);
+        } catch {
+          // Ignore storage errors on logout
+        }
       }
     }
     const { canonicalKey } = getAllSchoolStorageKeys(rawSchoolId);
