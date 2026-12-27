@@ -1,5 +1,4 @@
 "use client";
-
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { signInWithEmailAndPassword } from "firebase/auth";
@@ -135,6 +134,22 @@ function normalizePhoneDigits(raw?: string): string {
     .trim();
 }
 
+function writeLocalSession(key: string, payload: Record<string, unknown>): void {
+  if (typeof window === "undefined" || !key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(payload));
+  } catch {
+    try {
+      const lightweight = { ...payload };
+      delete lightweight.photoUrl;
+      delete lightweight.signatureUrl;
+      localStorage.setItem(key, JSON.stringify(lightweight));
+    } catch {
+      // Ignore storage quota/privacy blocks on restricted mobile browsers
+    }
+  }
+}
+
 function asStringArray(value: unknown): string[] {
   if (Array.isArray(value)) return value.map(String);
   if (typeof value === "string" || typeof value === "number") {
@@ -158,7 +173,6 @@ function mapRawStaffMember(raw: unknown, idx: number): StaffMember {
     : Array.isArray(s.assignedLevels)
     ? s.assignedLevels
     : splitList(String(s.assignedLevels ?? s.levels ?? ""));
-
   return {
     id: String(s.id ?? `staff_${idx}`),
     name: String(s.name ?? s.fullName ?? `Staff ${idx + 1}`),
@@ -196,7 +210,6 @@ function mapRawAccountantRecord(
     record.fullName || record.name || email || "School Accountant"
   ).trim();
   if (!email && !phone) return null;
-
   return {
     id: String(record.id || docId || email || phone),
     fullName,
@@ -221,7 +234,6 @@ export default function SchoolGrandLogin({
     [schoolId]
   );
   const isSuperAdminSlug = isReservedAdminSlug(requestedCode);
-
   const [isCheckingRegistry, setIsCheckingRegistry] = useState<boolean>(
     !isSuperAdminSlug
   );
@@ -231,7 +243,6 @@ export default function SchoolGrandLogin({
   const [canonicalSchoolId, setCanonicalSchoolId] = useState<string>(() =>
     cleanText(requestedCode).replace(/\s+/g, "")
   );
-
   const [roleStepOpen, setRoleStepOpen] = useState<boolean>(false);
   const [selectedPortal, setSelectedPortal] = useState<PortalRoleKey | null>(
     null
@@ -248,7 +259,6 @@ export default function SchoolGrandLogin({
   const [registeredAccountants, setRegisteredAccountants] = useState<
     RegisteredAccountantRecord[]
   >([]);
-
   const [financeStep, setFinanceStep] = useState<"email" | "verify">("email");
   const [verifiedAccountant, setVerifiedAccountant] =
     useState<RegisteredAccountantRecord | null>(null);
@@ -283,7 +293,6 @@ export default function SchoolGrandLogin({
 
   useEffect(() => {
     if (typeof window === "undefined" || isSuperAdminSlug) return;
-
     let cancelled = false;
     async function loadSchoolRegistry() {
       const { canonicalKey, matchedTenant: localTenant } =
@@ -292,7 +301,6 @@ export default function SchoolGrandLogin({
       const slugCandidate = cleanText(
         foundTenant?.tenantCode || canonicalKey || requestedCode
       ).replace(/\s+/g, "");
-
       if (slugCandidate) {
         try {
           const schoolSnap = await getDoc(doc(db, "schools", slugCandidate));
@@ -325,7 +333,6 @@ export default function SchoolGrandLogin({
           // Use local tenant fallback if Firestore read is unavailable
         }
       }
-
       if (cancelled) return;
       if (!foundTenant) {
         setMatchedTenant(null);
@@ -333,7 +340,6 @@ export default function SchoolGrandLogin({
         setIsCheckingRegistry(false);
         return;
       }
-
       setMatchedTenant(foundTenant);
       setIsRegisteredSchool(true);
       const activeSlug = cleanText(
@@ -364,7 +370,6 @@ export default function SchoolGrandLogin({
           readMergedSchoolValue(requestedCode, ["school_email"]) ||
           "",
       });
-
       const mergedRawStaff = readMergedSchoolArray<RawRecord>(
         requestedCode,
         ["school_staff_directory", "school_teachers", "school_staff"],
@@ -382,7 +387,6 @@ export default function SchoolGrandLogin({
       );
       let mappedStaff: StaffMember[] =
         mergedRawStaff.length > 0 ? mergedRawStaff.map(mapRawStaffMember) : [];
-
       const accMap = new Map<string, RegisteredAccountantRecord>();
       const localAccKeys = [
         `school_accountants_${activeSlug}`,
@@ -407,7 +411,6 @@ export default function SchoolGrandLogin({
           // ignore malformed local accountant cache
         }
       }
-
       if (activeSlug) {
         try {
           const staffSnap = await getDocs(
@@ -437,7 +440,6 @@ export default function SchoolGrandLogin({
         } catch {
           // Keep local staff list
         }
-
         try {
           const accSnap = await getDocs(
             collection(db, "schools", activeSlug, "accountants")
@@ -455,14 +457,12 @@ export default function SchoolGrandLogin({
           // Keep local accountants list
         }
       }
-
       if (!cancelled) {
         setSchoolStaff(mappedStaff);
         setRegisteredAccountants(Array.from(accMap.values()));
         setIsCheckingRegistry(false);
       }
     }
-
     loadSchoolRegistry();
     return () => {
       cancelled = true;
@@ -510,7 +510,6 @@ export default function SchoolGrandLogin({
       );
       return;
     }
-
     if (selectedPortal === "finance") {
       const typedEmail = cleanText(emailInput);
       if (financeStep === "email") {
@@ -539,7 +538,6 @@ export default function SchoolGrandLogin({
         setFinanceStep("verify");
         return;
       }
-
       if (
         !verifiedAccountant ||
         cleanText(verifiedAccountant.email) !== typedEmail
@@ -549,7 +547,6 @@ export default function SchoolGrandLogin({
         setErrorMsg("Please check your email well and try again.");
         return;
       }
-
       const freshAccountant =
         registeredAccountants.find(
           (acc) => cleanText(acc.email) === typedEmail
@@ -560,7 +557,6 @@ export default function SchoolGrandLogin({
         );
         return;
       }
-
       const enteredPhone = normalizePhoneDigits(financePhoneInput);
       const registeredPhone = normalizePhoneDigits(freshAccountant.phone);
       const registeredPassword = String(freshAccountant.password || "");
@@ -576,7 +572,6 @@ export default function SchoolGrandLogin({
         );
         return;
       }
-
       setIsSubmitting(true);
       try {
         const financeSession = {
@@ -595,9 +590,9 @@ export default function SchoolGrandLogin({
           idNumber: "",
           loggedInAt: new Date().toISOString(),
         };
-        localStorage.setItem(
+        writeLocalSession(
           `finance_session_${canonicalSchoolId}`,
-          JSON.stringify(financeSession)
+          financeSession
         );
         router.push(currentPortalDef.redirectPath(canonicalSchoolId));
       } finally {
@@ -613,11 +608,9 @@ export default function SchoolGrandLogin({
       setErrorMsg(GENERIC_AUTH_ERROR);
       return;
     }
-
     setIsSubmitting(true);
     let firebaseAuthSucceeded = false;
     let firebaseAuthErrorCode = "";
-
     try {
       if (rawEmail.includes("@")) {
         try {
@@ -667,7 +660,6 @@ export default function SchoolGrandLogin({
         const localCredentialValid =
           Boolean(adminStaffMatch || matchesSuperAdminOwner) &&
           (!expectedPass || passcode.trim() === expectedPass);
-
         if (!firebaseAuthSucceeded && !localCredentialValid) {
           setErrorMsg(
             firebaseAuthErrorCode
@@ -676,7 +668,6 @@ export default function SchoolGrandLogin({
           );
           return;
         }
-
         const ownerSession = {
           schoolId: canonicalSchoolId,
           tenantCode: matchedTenant.tenantCode,
@@ -692,10 +683,7 @@ export default function SchoolGrandLogin({
           licenseStatus: matchedTenant.licenseStatus,
           loggedInAt: new Date().toISOString(),
         };
-        localStorage.setItem(
-          `owner_session_${canonicalSchoolId}`,
-          JSON.stringify(ownerSession)
-        );
+        writeLocalSession(`owner_session_${canonicalSchoolId}`, ownerSession);
         router.push(currentPortalDef.redirectPath(canonicalSchoolId));
         return;
       }
@@ -711,7 +699,6 @@ export default function SchoolGrandLogin({
           Boolean(matchedTeacher) &&
           Boolean(registeredPassword) &&
           passcode.trim() === registeredPassword;
-
         if (!firebaseAuthSucceeded && !localTeacherValid) {
           if (!matchedTeacher && !firebaseAuthErrorCode) {
             setErrorMsg(
@@ -724,7 +711,6 @@ export default function SchoolGrandLogin({
           }
           return;
         }
-
         const resolvedLevelSet = new Set<LevelKey>();
         for (const rawLvl of matchedTeacher?.assignedLevels || []) {
           const parsed = parseLevelKey(rawLvl);
@@ -734,14 +720,12 @@ export default function SchoolGrandLogin({
           const parsed = parseLevelKey(cls);
           if (parsed) resolvedLevelSet.add(parsed);
         }
-
         const mergedClasses = new Set<string>(
           matchedTeacher?.assignedClasses || []
         );
         const mergedSubjects = new Set<string>(
           matchedTeacher?.assignedSubjects || []
         );
-
         try {
           const rawAlloc = readMergedSchoolValue(requestedCode, [
             "school_teacher_allocations",
@@ -769,7 +753,6 @@ export default function SchoolGrandLogin({
         } catch {
           // ignore malformed allocation cache
         }
-
         if (resolvedLevelSet.size === 0) {
           try {
             const rawLvls = readMergedSchoolValue(requestedCode, [
@@ -788,7 +771,6 @@ export default function SchoolGrandLogin({
             // ignore malformed levels cache
           }
         }
-
         const teacherSession: TeacherSession = {
           schoolId: canonicalSchoolId,
           schoolName: identity.schoolName,
@@ -805,10 +787,18 @@ export default function SchoolGrandLogin({
           assignedSubjects: Array.from(mergedSubjects),
           loggedInAt: new Date().toISOString(),
         };
-        localStorage.setItem(
+        const sessionPayload = teacherSession as unknown as Record<
+          string,
+          unknown
+        >;
+        writeLocalSession(
           `teacher_session_${canonicalSchoolId}`,
-          JSON.stringify(teacherSession)
+          sessionPayload
         );
+        const routeSlugKey = norm(requestedCode).replace(/\s+/g, "");
+        if (routeSlugKey && routeSlugKey !== canonicalSchoolId) {
+          writeLocalSession(`teacher_session_${routeSlugKey}`, sessionPayload);
+        }
         router.push(currentPortalDef.redirectPath(canonicalSchoolId));
         return;
       }
@@ -821,7 +811,6 @@ export default function SchoolGrandLogin({
         Boolean(matchedStaff) &&
         Boolean(expectedPass) &&
         passcode.trim() === expectedPass;
-
       if (!firebaseAuthSucceeded && !localStaffValid) {
         setErrorMsg(
           firebaseAuthErrorCode
@@ -830,7 +819,6 @@ export default function SchoolGrandLogin({
         );
         return;
       }
-
       const deptSession = {
         schoolId: canonicalSchoolId,
         schoolName: identity.schoolName,
@@ -843,9 +831,9 @@ export default function SchoolGrandLogin({
         idNumber: matchedStaff?.idNumber || "",
         loggedInAt: new Date().toISOString(),
       };
-      localStorage.setItem(
+      writeLocalSession(
         `${selectedPortal}_session_${canonicalSchoolId}`,
-        JSON.stringify(deptSession)
+        deptSession
       );
       router.push(currentPortalDef.redirectPath(canonicalSchoolId));
     } finally {
