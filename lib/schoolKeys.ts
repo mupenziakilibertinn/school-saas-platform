@@ -66,7 +66,6 @@ export function getDeletedSchoolKeySet(): Set<string> {
     const raw = localStorage.getItem(DELETED_SCHOOL_KEYS_STORAGE);
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return new Set();
-
     // Active schools in super_admin_schools always override the deleted list
     const activeSchools = getActiveRegisteredSchools();
     const activeCompacts = new Set<string>(
@@ -81,7 +80,6 @@ export function getDeletedSchoolKeySet(): Set<string> {
           .filter(Boolean)
       )
     );
-
     return new Set(
       parsed
         .map((k) => cleanCompact(k))
@@ -108,7 +106,6 @@ export function recordDeletedSchoolKeys(keysToBlock: string[]): void {
   } catch {
     existing = [];
   }
-
   const nextSet = new Set(existing.filter(Boolean));
   for (const k of keysToBlock) {
     const compact = cleanCompact(k);
@@ -130,14 +127,12 @@ export function findMatchedTenant(schoolParam: string): any | null {
   const decoded = decodeURIComponent(String(schoolParam || ""));
   const targetCompact = cleanCompact(decoded);
   if (!targetCompact || isReservedAdminSlug(targetCompact)) return null;
-
   const list = getActiveRegisteredSchools();
   const match =
     list.find((t: any) => {
       const activeCode = String(t?.tenantCode || t?.slug || "").trim();
       return cleanCompact(activeCode) === targetCompact;
     }) || null;
-
   return match;
 }
 
@@ -148,15 +143,27 @@ export function getAllSchoolStorageKeys(schoolParam: string): {
 } {
   const cleanParam = decodeURIComponent(String(schoolParam || "")).trim();
   const matchedTenant = findMatchedTenant(cleanParam);
-
   if (!matchedTenant) {
-    return { canonicalKey: "", candidateKeys: [], matchedTenant: null };
+    const fallbackSlug = cleanParam
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    const fallbackKeys = Array.from(
+      new Set(
+        [fallbackSlug, cleanParam.toLowerCase()]
+          .map((k) => String(k || "").trim())
+          .filter((k) => Boolean(k) && !NON_SCHOOL_SEGMENTS.has(cleanText(k)))
+      )
+    );
+    return {
+      canonicalKey: fallbackSlug,
+      candidateKeys: fallbackKeys,
+      matchedTenant: null,
+    };
   }
-
   const canonicalKey = String(
     matchedTenant.tenantCode || matchedTenant.slug || "school"
   ).trim();
-
   const candidateKeys = Array.from(
     new Set(
       [canonicalKey, canonicalKey.toLowerCase()]
@@ -164,7 +171,6 @@ export function getAllSchoolStorageKeys(schoolParam: string): {
         .filter((k) => Boolean(k) && !NON_SCHOOL_SEGMENTS.has(cleanText(k)))
     )
   );
-
   return { canonicalKey, candidateKeys, matchedTenant };
 }
 
@@ -174,11 +180,8 @@ export function readMergedSchoolArray<T = any>(
   dedupeKey: (item: T) => string
 ): T[] {
   if (typeof window === "undefined") return [];
-  const { candidateKeys, matchedTenant } = getAllSchoolStorageKeys(schoolParam);
-  if (!matchedTenant) return [];
-
+  const { candidateKeys } = getAllSchoolStorageKeys(schoolParam);
   const map = new Map<string, T>();
-
   for (const prefix of prefixes) {
     for (const key of candidateKeys) {
       const raw = localStorage.getItem(`${prefix}_${key}`);
@@ -198,7 +201,6 @@ export function readMergedSchoolArray<T = any>(
       }
     }
   }
-
   return Array.from(map.values());
 }
 
@@ -207,9 +209,7 @@ export function readMergedSchoolValue(
   prefixes: string[]
 ): string {
   if (typeof window === "undefined") return "";
-  const { candidateKeys, matchedTenant } = getAllSchoolStorageKeys(schoolParam);
-  if (!matchedTenant) return "";
-
+  const { candidateKeys } = getAllSchoolStorageKeys(schoolParam);
   for (const prefix of prefixes) {
     for (const key of candidateKeys) {
       const val = localStorage.getItem(`${prefix}_${key}`);
@@ -261,10 +261,8 @@ export function scanAndRestoreSchoolsFromStorage(): {
   if (typeof window === "undefined") {
     return { updatedTenants: [], restoredCount: 0 };
   }
-
   const deletedSet = getDeletedSchoolKeySet();
   const existingTenants = getActiveRegisteredSchools();
-
   const rawKeySet = new Set<string>();
   const prefixes = [
     "school_name_",
@@ -276,7 +274,6 @@ export function scanAndRestoreSchoolsFromStorage(): {
     "school_staff_directory_",
     "school_staff_",
   ];
-
   for (let i = 0; i < localStorage.length; i++) {
     const fullKey = localStorage.key(i);
     if (!fullKey) continue;
@@ -293,7 +290,6 @@ export function scanAndRestoreSchoolsFromStorage(): {
       }
     }
   }
-
   const groups = new Map<string, string[]>();
   for (const k of rawKeySet) {
     const compact = cleanCompact(k);
@@ -302,7 +298,6 @@ export function scanAndRestoreSchoolsFromStorage(): {
     if (!list.includes(k)) list.push(k);
     groups.set(compact, list);
   }
-
   const nextTenants = existingTenants.map((t) => {
     const activeSlug = String(
       t?.tenantCode || t?.slug || slugifySchoolName(t?.schoolName || "school")
@@ -314,16 +309,12 @@ export function scanAndRestoreSchoolsFromStorage(): {
       aliases: [activeSlug],
     };
   });
-
   let restoredCount = 0;
-
   for (const [compactKey, keysInGroup] of groups.entries()) {
     if (deletedSet.has(compactKey)) continue;
-
     const existingMatch = nextTenants.find(
       (t) => cleanCompact(t.tenantCode || t.slug) === compactKey
     );
-
     let savedName = "";
     for (const k of keysInGroup) {
       const n = localStorage.getItem(`school_name_${k}`);
@@ -332,7 +323,6 @@ export function scanAndRestoreSchoolsFromStorage(): {
         break;
       }
     }
-
     if (existingMatch) {
       const activeSlug = String(
         existingMatch.tenantCode || existingMatch.slug
@@ -344,7 +334,6 @@ export function scanAndRestoreSchoolsFromStorage(): {
       }
       continue;
     }
-
     const hasRealData = keysInGroup.some((k) =>
       Boolean(
         localStorage.getItem(`school_name_${k}`) ||
@@ -355,15 +344,12 @@ export function scanAndRestoreSchoolsFromStorage(): {
           localStorage.getItem(`school_staff_${k}`)
       )
     );
-
     if (!hasRealData) continue;
-
     const sameNameIndex = nextTenants.findIndex(
       (t) =>
         cleanCompact(t.schoolName) &&
         cleanCompact(t.schoolName) === cleanCompact(savedName)
     );
-
     if (sameNameIndex !== -1) {
       const target = nextTenants[sameNameIndex];
       const currentScore = countSchoolDataRichness([target.tenantCode]);
@@ -372,7 +358,6 @@ export function scanAndRestoreSchoolsFromStorage(): {
         incomingScore > currentScore
           ? slugifySchoolName(savedName || keysInGroup[0])
           : target.tenantCode || slugifySchoolName(savedName || keysInGroup[0]);
-
       nextTenants[sameNameIndex] = {
         ...target,
         schoolName: savedName || target.schoolName,
@@ -383,13 +368,11 @@ export function scanAndRestoreSchoolsFromStorage(): {
       restoredCount++;
       continue;
     }
-
     const usedSlugs = new Set<string>(
       nextTenants
         .map((t) => cleanText(t?.tenantCode || t?.slug || ""))
         .filter(Boolean)
     );
-
     const baseName = savedName || keysInGroup[0].toUpperCase();
     let slug = slugifySchoolName(baseName);
     if (usedSlugs.has(slug)) {
@@ -399,7 +382,6 @@ export function scanAndRestoreSchoolsFromStorage(): {
       }
       slug = `${slug}-${String(counter).padStart(2, "0")}`;
     }
-
     nextTenants.push({
       id: `restored_${compactKey}_${Date.now().toString().slice(-4)}`,
       schoolName: baseName,
@@ -411,12 +393,9 @@ export function scanAndRestoreSchoolsFromStorage(): {
       ownerPassword: "",
       licenseStatus: "Paid",
     });
-
     restoredCount++;
   }
-
   localStorage.setItem("super_admin_schools", JSON.stringify(nextTenants));
-
   return {
     updatedTenants: nextTenants,
     restoredCount,
