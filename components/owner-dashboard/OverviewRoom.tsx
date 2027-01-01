@@ -1,15 +1,30 @@
 "use client";
-
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useParams } from "next/navigation";
 import { collection, doc, getDoc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+
+interface MarkEditRequest {
+  id: string;
+  schoolId: string;
+  teacherId: string;
+  teacherName: string;
+  term: string;
+  academicYear: string;
+  classStream?: string;
+  subjectId?: string;
+  subjectName?: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  requestedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+}
 
 export default function OverviewRoom() {
   const params = useParams();
   const rawSchoolId = ((params?.schoolId as string) || "ngs").trim();
   const schoolId = rawSchoolId.toLowerCase().replace(/\s+/g, "");
-
   const [schoolName, setSchoolName] = useState("New Generation School");
   const [schoolLogo, setSchoolLogo] = useState("");
   const [schoolMotto, setSchoolMotto] = useState(
@@ -17,7 +32,6 @@ export default function OverviewRoom() {
   );
   const [loc1, setLoc1] = useState("Kigali");
   const [loc2, setLoc2] = useState("");
-
   const [classesList, setClassesList] = useState<any[]>([]);
   const [teachersList, setTeachersList] = useState<any[]>([]);
   const [studentsList, setStudentsList] = useState<any[]>([]);
@@ -28,13 +42,74 @@ export default function OverviewRoom() {
     aLevel: { enabled: false },
   });
 
+  // Pending mark edit requests state & review modal
+  const [editRequests, setEditRequests] = useState<MarkEditRequest[]>([]);
+  const [showRequestsModal, setShowRequestsModal] = useState(false);
+
+  const loadEditRequests = useCallback(() => {
+    if (typeof window === "undefined" || !schoolId) return;
+    const keys = Array.from(
+      new Set(
+        [schoolId, rawSchoolId]
+          .map((k) => k.trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
+    for (const k of keys) {
+      const raw = localStorage.getItem(`school_mark_edit_requests_${k}`);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            setEditRequests(parsed);
+            return;
+          }
+        } catch {}
+      }
+    }
+    setEditRequests([]);
+  }, [schoolId, rawSchoolId]);
+
+  const handleReviewRequest = useCallback(
+    (requestId: string, decision: "approved" | "rejected") => {
+      if (typeof window === "undefined" || !schoolId) return;
+      const nowIso = new Date().toISOString();
+      const updated = editRequests.map((req) =>
+        req.id === requestId
+          ? {
+              ...req,
+              status: decision,
+              reviewedAt: nowIso,
+              reviewedBy: "Administrator",
+            }
+          : req
+      );
+      setEditRequests(updated);
+      const keys = Array.from(
+        new Set(
+          [schoolId, rawSchoolId]
+            .map((k) => k.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      );
+      for (const k of keys) {
+        try {
+          localStorage.setItem(
+            `school_mark_edit_requests_${k}`,
+            JSON.stringify(updated)
+          );
+        } catch {}
+      }
+      window.dispatchEvent(new Event("markEditRequestsUpdated"));
+    },
+    [editRequests, schoolId, rawSchoolId]
+  );
+
   useEffect(() => {
     if (typeof window === "undefined" || !schoolId) return;
-
     const keys = Array.from(
       new Set([schoolId, rawSchoolId].map((k) => k.trim()).filter(Boolean))
     );
-
     const readKey = (prefix: string): string => {
       for (const k of keys) {
         const val = localStorage.getItem(`${prefix}_${k}`);
@@ -42,7 +117,6 @@ export default function OverviewRoom() {
       }
       return "";
     };
-
     const sn = readKey("school_name");
     const sm = readKey("school_motto");
     const s1 = readKey("school_loc1");
@@ -52,7 +126,6 @@ export default function OverviewRoom() {
       readKey("school_logo") ||
       readKey("school_badge") ||
       "";
-
     if (sn) setSchoolName(sn);
     if (sm) setSchoolMotto(sm);
     if (s1) setLoc1(s1);
@@ -65,27 +138,29 @@ export default function OverviewRoom() {
         setClassesList(JSON.parse(savedClasses));
       } catch {}
     }
-
     const savedTeachers = readKey("school_staff");
     if (savedTeachers) {
       try {
         setTeachersList(JSON.parse(savedTeachers));
       } catch {}
     }
-
     const savedStudents = readKey("school_students");
     if (savedStudents) {
       try {
         setStudentsList(JSON.parse(savedStudents));
       } catch {}
     }
-
     const savedLevels = readKey("school_levels_v2");
     if (savedLevels) {
       try {
         setLevelsConfig(JSON.parse(savedLevels));
       } catch {}
     }
+
+    loadEditRequests();
+    const syncRequests = () => loadEditRequests();
+    window.addEventListener("markEditRequestsUpdated", syncRequests);
+    window.addEventListener("storage", syncRequests);
 
     // Load school profile & levels from Firestore
     getDoc(doc(db, "schools", schoolId))
@@ -94,7 +169,10 @@ export default function OverviewRoom() {
         const data = snap.data();
         if (data?.schoolName) {
           setSchoolName(String(data.schoolName));
-          localStorage.setItem(`school_name_${schoolId}`, String(data.schoolName));
+          localStorage.setItem(
+            `school_name_${schoolId}`,
+            String(data.schoolName)
+          );
         }
         if (data?.schoolMotto) {
           setSchoolMotto(String(data.schoolMotto));
@@ -140,7 +218,6 @@ export default function OverviewRoom() {
       },
       () => {}
     );
-
     const unsubStaff = onSnapshot(
       collection(db, "schools", schoolId, "staff"),
       (snap) => {
@@ -151,7 +228,6 @@ export default function OverviewRoom() {
       },
       () => {}
     );
-
     const unsubClasses = onSnapshot(
       collection(db, "schools", schoolId, "classes"),
       (snap) => {
@@ -164,14 +240,23 @@ export default function OverviewRoom() {
     );
 
     return () => {
+      window.removeEventListener("markEditRequestsUpdated", syncRequests);
+      window.removeEventListener("storage", syncRequests);
       unsubStudents();
       unsubStaff();
       unsubClasses();
     };
-  }, [schoolId, rawSchoolId]);
+  }, [schoolId, rawSchoolId, loadEditRequests]);
 
+  const pendingRequests = editRequests.filter((r) => r.status === "pending");
+  const pendingTeacherNames = Array.from(
+    new Set(
+      pendingRequests
+        .map((r) => (r.teacherName || r.teacherId || "Teacher").trim())
+        .filter(Boolean)
+    )
+  );
   const locationString = [loc1, loc2].filter(Boolean).join(", ") || "Rwanda";
-
   const levelLabels: Record<string, string> = {
     nursery: "Nursery Level",
     primary: "Primary Level",
@@ -224,6 +309,16 @@ export default function OverviewRoom() {
           0%, 100% { transform: translateY(0px); }
           50% { transform: translateY(-9px); }
         }
+        @keyframes requestPump {
+          0%, 100% {
+            transform: scale(1);
+            box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7);
+          }
+          50% {
+            transform: scale(1.012);
+            box-shadow: 0 0 0 10px rgba(245, 158, 11, 0);
+          }
+        }
         .golden-border-container {
           position: relative;
           border-radius: 1.5rem;
@@ -253,7 +348,35 @@ export default function OverviewRoom() {
         .animate-dance-1 { animation: danceSlow1 4s ease-in-out infinite; }
         .animate-dance-2 { animation: danceSlow2 5s ease-in-out infinite 0.5s; }
         .animate-dance-3 { animation: danceSlow3 4.5s ease-in-out infinite 1s; }
+        .request-pump-banner {
+          animation: requestPump 1.6s ease-in-out infinite;
+        }
       `}</style>
+
+      {/* PULSING TOP BANNER FOR PENDING MARKS EDIT REQUESTS */}
+      {pendingRequests.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowRequestsModal(true)}
+          className="request-pump-banner w-full text-left rounded-2xl border-2 border-slate-950 bg-amber-400 hover:bg-amber-300 text-slate-950 px-4 py-3 shadow-xl transition cursor-pointer flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-3 w-3 rounded-full bg-rose-600 animate-ping shrink-0" />
+            <span className="text-xs sm:text-sm font-black">
+              There {pendingRequests.length === 1 ? "is" : "are"}{" "}
+              {pendingRequests.length} subject marks edit{" "}
+              {pendingRequests.length === 1 ? "request" : "requests"} from{" "}
+              <span className="underline decoration-2">
+                {pendingTeacherNames.join(", ")}
+              </span>
+              .
+            </span>
+          </div>
+          <span className="px-3 py-1 rounded-xl bg-slate-950 text-amber-300 text-[11px] font-black uppercase shrink-0">
+            Review Requests
+          </span>
+        </button>
+      )}
 
       <div className="golden-border-container shadow-2xl">
         <div className="animated-bg-box text-white rounded-[calc(1.5rem-2px)] p-6 md:p-8 space-y-5 relative overflow-hidden">
@@ -416,10 +539,10 @@ export default function OverviewRoom() {
                     s.gender?.toLowerCase() === "girl"
                 ).length;
                 return (
-                  <div key={lvlKey} className="flex justify-between">
+                  <div key={lvlKey} className="flex justify-between gap-2">
                     <span>{levelLabels[lvlKey]}:</span>
                     <strong className="font-mono">
-                      {lvlStudents.length} (👦 {boys} | 👧 {girls})
+                      {lvlStudents.length} ({boys} boys | {girls} girls)
                     </strong>
                   </div>
                 );
@@ -428,6 +551,81 @@ export default function OverviewRoom() {
           </div>
         </div>
       </div>
+
+      {/* MARKS EDIT REQUESTS REVIEW MODAL */}
+      {showRequestsModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
+          <div className="bg-white border-2 border-slate-950 rounded-3xl max-w-xl w-full p-5 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-sm font-black uppercase text-slate-950">
+                  Subject Marks Edit Requests ({pendingRequests.length} Pending)
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Approving unlocks ONLY the requested class, subject, and term.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRequestsModal(false)}
+                className="px-3 py-1 rounded-xl bg-slate-900 text-white text-xs font-black cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            {pendingRequests.length === 0 ? (
+              <p className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-300 rounded-2xl p-4 text-center">
+                All pending marks edit requests have been reviewed.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {pendingRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="rounded-2xl border-2 border-slate-900 bg-amber-50/70 p-4 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-black text-slate-950">
+                          {req.teacherName || req.teacherId}
+                        </div>
+                        <div className="text-[11px] font-bold text-slate-700">
+                          {req.classStream ? `(${req.classStream}) ` : ""}
+                          {req.subjectName ? `${req.subjectName} • ` : ""}
+                          {req.term} • {req.academicYear}
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-300 border border-amber-700 text-amber-950 text-[10px] font-black uppercase">
+                        Pending
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-white border border-slate-300 p-3 text-xs font-medium text-slate-800">
+                      <span className="font-black text-slate-950">Reason: </span>
+                      {req.reason}
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleReviewRequest(req.id, "approved")}
+                        className="px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black cursor-pointer"
+                      >
+                        Confirm (Approve Subject Only)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReviewRequest(req.id, "rejected")}
+                        className="px-4 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-black cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

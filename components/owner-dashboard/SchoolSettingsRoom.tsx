@@ -13,6 +13,7 @@ import {
 import { db } from "@/lib/firebase";
 
 type LevelKey = "nursery" | "primary" | "oLevel" | "aLevel";
+
 interface SubjectConfig {
   id: string;
   level: LevelKey;
@@ -22,16 +23,19 @@ interface SubjectConfig {
   midtermsMax: number;
   examsMax: number;
 }
+
 interface LevelConfig {
   enabled: boolean;
   language: string;
   midtermsCount: "1" | "2" | "3";
 }
+
 interface ClassStreamConfig {
   id: string;
   level: LevelKey;
   name: string;
 }
+
 interface PerLevelSubjectDraft {
   classStream: string;
   name: string;
@@ -39,16 +43,19 @@ interface PerLevelSubjectDraft {
   midtermsMax: string;
   examsMax: string;
 }
+
 interface AssessmentLabelsConfig {
   testsLabel: string;
   midtermsLabel: string;
   examsLabel: string;
 }
+
 const DEFAULT_ASSESSMENT_LABELS: AssessmentLabelsConfig = {
   testsLabel: "Tests",
   midtermsLabel: "Midterms",
   examsLabel: "Exams",
 };
+
 const LEVEL_METADATA: {
   key: LevelKey;
   title: string;
@@ -80,6 +87,17 @@ const LEVEL_METADATA: {
     borderAccent: "border-emerald-300 dark:border-emerald-800/70",
   },
 ];
+
+function safeSetLocalStorage(key: string, value: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function extractClassSortKey(name: string): { rank: number; normalized: string } {
   const upper = name.toUpperCase();
   const wordMap: Record<string, number> = {
@@ -98,7 +116,9 @@ function extractClassSortKey(name: string): { rank: number; normalized: string }
   if (parenMatch) {
     return { rank: parseInt(parenMatch[2], 10), normalized: upper };
   }
-  const codeMatch = upper.match(/\b(?:P|S|SENIOR|PRIMARY|FORM|GRADE|Y)\s*[-_ ]?\s*(\d+)\b/);
+  const codeMatch = upper.match(
+    /\b(?:P|S|SENIOR|PRIMARY|FORM|GRADE|Y)\s*[-_ ]?\s*(\d+)\b/
+  );
   if (codeMatch) {
     return { rank: parseInt(codeMatch[1], 10), normalized: upper };
   }
@@ -113,6 +133,7 @@ function extractClassSortKey(name: string): { rank: number; normalized: string }
   }
   return { rank: 9999, normalized: upper };
 }
+
 function sortClassesIntelligently(list: ClassStreamConfig[]): ClassStreamConfig[] {
   const levelOrder: Record<LevelKey, number> = {
     nursery: 1,
@@ -132,6 +153,7 @@ function sortClassesIntelligently(list: ClassStreamConfig[]): ClassStreamConfig[
     return ka.normalized.localeCompare(kb.normalized);
   });
 }
+
 export default function SchoolSettingsRoom() {
   const params = useParams();
   const schoolId = (
@@ -139,30 +161,39 @@ export default function SchoolSettingsRoom() {
   ).toLowerCase();
   const schoolIdRef = useRef(schoolId);
   schoolIdRef.current = schoolId;
+
   const [activePart, setActivePart] = useState<"general" | "level">("general");
   const getInitialTheme = (): "light" | "dark" | "system" => {
     if (typeof window === "undefined") return "light";
     const saved = localStorage.getItem(`school_system_theme_${schoolIdRef.current}`);
-    return (saved as any) || "light";
+    return (saved as "light" | "dark" | "system") || "light";
   };
   const getInitialViewMode = (): "small" | "medium" | "large" => {
     if (typeof window === "undefined") return "medium";
-    const saved = localStorage.getItem(`school_global_view_mode_${schoolIdRef.current}`);
-    return (saved as any) || "medium";
+    const saved = localStorage.getItem(
+      `school_global_view_mode_${schoolIdRef.current}`
+    );
+    return (saved as "small" | "medium" | "large") || "medium";
   };
+
   // School Identity & Optional Fields
   const [schoolName, setSchoolName] = useState("");
   const [schoolEmail, setSchoolEmail] = useState("");
-  const [schoolMotto, setSchoolMotto] = useState("Excellence and Integrity in Education");
+  const [schoolMotto, setSchoolMotto] = useState(
+    "Excellence and Integrity in Education"
+  );
   const [schoolSlogan, setSchoolSlogan] = useState("");
   const [headTeacherName, setHeadTeacherName] = useState("");
   const [dosName, setDosName] = useState("");
-  const [headTeacherSignatureName, setHeadTeacherSignatureName] = useState("ht_signature.png");
-  const [headTeacherSignatureBase64, setHeadTeacherSignatureBase64] = useState("");
+  const [headTeacherSignatureName, setHeadTeacherSignatureName] =
+    useState("ht_signature.png");
+  const [headTeacherSignatureBase64, setHeadTeacherSignatureBase64] =
+    useState("");
   const [dosSignatureName, setDosSignatureName] = useState("dos_signature.png");
   const [dosSignatureBase64, setDosSignatureBase64] = useState("");
   const [phone1, setPhone1] = useState("+250 788 000 000");
   const [phone2, setPhone2] = useState("+250 788 111 111");
+
   // Academic Year & Term Switcher
   const [academicYearsList, setAcademicYearsList] = useState<string[]>([
     "2025-2026",
@@ -173,19 +204,27 @@ export default function SchoolSettingsRoom() {
   ]);
   const [academicYear, setAcademicYear] = useState("2026-2027");
   const [activeTerm, setActiveTerm] = useState("Term 1");
+
   // 4 Hierarchical Location Fields
   const [loc1, setLoc1] = useState("Kigali");
   const [loc2, setLoc2] = useState("");
   const [loc3, setLoc3] = useState("");
   const [loc4, setLoc4] = useState("");
+
   // System Theme Mode & Accessibility Scaling Dropdowns
-  const [systemTheme, setSystemTheme] = useState<"light" | "dark" | "system">(getInitialTheme);
-  const [globalViewMode, setGlobalViewMode] = useState<"small" | "medium" | "large">(getInitialViewMode);
+  const [systemTheme, setSystemTheme] = useState<"light" | "dark" | "system">(
+    getInitialTheme
+  );
+  const [globalViewMode, setGlobalViewMode] = useState<
+    "small" | "medium" | "large"
+  >(getInitialViewMode);
+
   // Persistent Logo & Stamp Base64 States
   const [logoName, setLogoName] = useState("school_logo.png");
   const [logoBase64, setLogoBase64] = useState("");
   const [stampName, setStampName] = useState("official_stamp.png");
   const [stampBase64, setStampBase64] = useState("");
+
   // Per-Level Editable Assessment Terminology
   const [levelAssessmentLabels, setLevelAssessmentLabels] = useState<
     Record<LevelKey, AssessmentLabelsConfig>
@@ -195,6 +234,7 @@ export default function SchoolSettingsRoom() {
     oLevel: { ...DEFAULT_ASSESSMENT_LABELS },
     aLevel: { ...DEFAULT_ASSESSMENT_LABELS },
   });
+
   // Level Toggles, Languages & Per-Level Midterm Frequencies
   const [levels, setLevels] = useState<Record<LevelKey, LevelConfig>>({
     nursery: { enabled: true, language: "English", midtermsCount: "1" },
@@ -202,11 +242,9 @@ export default function SchoolSettingsRoom() {
     oLevel: { enabled: false, language: "English", midtermsCount: "2" },
     aLevel: { enabled: false, language: "French", midtermsCount: "2" },
   });
-  // Active level selector inside Level Settings for registering classes & subjects
+
   const [selectedLevelTab, setSelectedLevelTab] = useState<LevelKey>("primary");
-  // Track deleted class names so deleted classes never reappear in other parts of the system
   const [deletedClasses, setDeletedClasses] = useState<string[]>([]);
-  // Registered Class Streams per Level
   const [classStreams, setClassStreams] = useState<ClassStreamConfig[]>([]);
   const [newClassInputs, setNewClassInputs] = useState<Record<LevelKey, string>>({
     nursery: "",
@@ -214,24 +252,53 @@ export default function SchoolSettingsRoom() {
     oLevel: "",
     aLevel: "",
   });
-  // Inline editing state for classes
+
   const [editingClassId, setEditingClassId] = useState<string | null>(null);
   const [editClassName, setEditClassName] = useState("");
-  // Dynamic Subject & Scoring Configuration
+
   const [subjects, setSubjects] = useState<SubjectConfig[]>([]);
-  const [levelSubjectDrafts, setLevelSubjectDrafts] = useState<Record<LevelKey, PerLevelSubjectDraft>>({
-    nursery: { classStream: "", name: "", testsMax: "", midtermsMax: "", examsMax: "" },
-    primary: { classStream: "", name: "", testsMax: "", midtermsMax: "", examsMax: "" },
-    oLevel: { classStream: "", name: "", testsMax: "", midtermsMax: "", examsMax: "" },
-    aLevel: { classStream: "", name: "", testsMax: "", midtermsMax: "", examsMax: "" },
+  const [levelSubjectDrafts, setLevelSubjectDrafts] = useState<
+    Record<LevelKey, PerLevelSubjectDraft>
+  >({
+    nursery: {
+      classStream: "",
+      name: "",
+      testsMax: "",
+      midtermsMax: "",
+      examsMax: "",
+    },
+    primary: {
+      classStream: "",
+      name: "",
+      testsMax: "",
+      midtermsMax: "",
+      examsMax: "",
+    },
+    oLevel: {
+      classStream: "",
+      name: "",
+      testsMax: "",
+      midtermsMax: "",
+      examsMax: "",
+    },
+    aLevel: {
+      classStream: "",
+      name: "",
+      testsMax: "",
+      midtermsMax: "",
+      examsMax: "",
+    },
   });
-  // Selected Class Stream Viewer Filter per Level
-  const [selectedViewStreams, setSelectedViewStreams] = useState<Record<LevelKey, string>>({
+
+  const [selectedViewStreams, setSelectedViewStreams] = useState<
+    Record<LevelKey, string>
+  >({
     nursery: "",
     primary: "",
     oLevel: "",
     aLevel: "",
   });
+
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<SubjectConfig>({
     id: "",
@@ -242,10 +309,15 @@ export default function SchoolSettingsRoom() {
     midtermsMax: 0,
     examsMax: 0,
   });
-  const [deletingSubject, setDeletingSubject] = useState<SubjectConfig | null>(null);
-  const [successMessage, setSuccessMessage] = useState("");
 
-  const syncSettingsToFirestore = async (
+  const [deletingSubject, setDeletingSubject] = useState<SubjectConfig | null>(
+    null
+  );
+  const [isSavingAll, setIsSavingAll] = useState(false);
+  const [successMessage, setSuccessMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const buildSettingsPayload = (
     curId: string,
     override: Partial<{
       schoolName: string;
@@ -278,50 +350,67 @@ export default function SchoolSettingsRoom() {
       deletedClasses: string[];
     }> = {}
   ) => {
+    const resolvedLogo = override.logoBase64 ?? logoBase64;
+    const resolvedStamp = override.stampBase64 ?? stampBase64;
+    const resolvedHtSig =
+      override.headTeacherSignatureBase64 ?? headTeacherSignatureBase64;
+    const resolvedDosSig = override.dosSignatureBase64 ?? dosSignatureBase64;
+
+    return {
+      schoolId: curId,
+      schoolName: override.schoolName ?? schoolName,
+      schoolEmail: override.schoolEmail ?? schoolEmail,
+      schoolMotto: override.schoolMotto ?? schoolMotto,
+      schoolSlogan: override.schoolSlogan ?? schoolSlogan,
+      headTeacherName: override.headTeacherName ?? headTeacherName,
+      dosName: override.dosName ?? dosName,
+      headTeacherSignatureName:
+        override.headTeacherSignatureName ?? headTeacherSignatureName,
+      // Avoid writing oversized inline base64 blobs if they exceed Firestore limits
+      headTeacherSignatureBase64:
+        resolvedHtSig.length < 700_000 ? resolvedHtSig : "",
+      dosSignatureName: override.dosSignatureName ?? dosSignatureName,
+      dosSignatureBase64: resolvedDosSig.length < 700_000 ? resolvedDosSig : "",
+      phone1: override.phone1 ?? phone1,
+      phone2: override.phone2 ?? phone2,
+      academicYearsList: (override.academicYearsList ?? academicYearsList).filter(
+        (y) => y !== "ADD_NEW"
+      ),
+      academicYear: override.academicYear ?? academicYear,
+      activeTerm: override.activeTerm ?? activeTerm,
+      loc1: override.loc1 ?? loc1,
+      loc2: override.loc2 ?? loc2,
+      loc3: override.loc3 ?? loc3,
+      loc4: override.loc4 ?? loc4,
+      systemTheme: override.systemTheme ?? systemTheme,
+      globalViewMode: override.globalViewMode ?? globalViewMode,
+      logoName: override.logoName ?? logoName,
+      logoBase64: resolvedLogo.length < 700_000 ? resolvedLogo : "",
+      logoUrl: resolvedLogo.length < 700_000 ? resolvedLogo : "",
+      stampName: override.stampName ?? stampName,
+      stampBase64: resolvedStamp.length < 700_000 ? resolvedStamp : "",
+      levelAssessmentLabels:
+        override.levelAssessmentLabels ?? levelAssessmentLabels,
+      levelsConfig: override.levels ?? levels,
+      deletedClasses: override.deletedClasses ?? deletedClasses,
+      updatedAt: new Date().toISOString(),
+    };
+  };
+
+  const syncSettingsToFirestore = async (
+    curId: string,
+    override: Parameters<typeof buildSettingsPayload>[1] = {}
+  ): Promise<boolean> => {
     try {
       await setDoc(
         doc(db, "schools", curId),
-        {
-          schoolId: curId,
-          schoolName: override.schoolName ?? schoolName,
-          schoolEmail: override.schoolEmail ?? schoolEmail,
-          schoolMotto: override.schoolMotto ?? schoolMotto,
-          schoolSlogan: override.schoolSlogan ?? schoolSlogan,
-          headTeacherName: override.headTeacherName ?? headTeacherName,
-          dosName: override.dosName ?? dosName,
-          headTeacherSignatureName:
-            override.headTeacherSignatureName ?? headTeacherSignatureName,
-          headTeacherSignatureBase64:
-            override.headTeacherSignatureBase64 ?? headTeacherSignatureBase64,
-          dosSignatureName: override.dosSignatureName ?? dosSignatureName,
-          dosSignatureBase64: override.dosSignatureBase64 ?? dosSignatureBase64,
-          phone1: override.phone1 ?? phone1,
-          phone2: override.phone2 ?? phone2,
-          academicYearsList: (
-            override.academicYearsList ?? academicYearsList
-          ).filter((y) => y !== "ADD_NEW"),
-          academicYear: override.academicYear ?? academicYear,
-          activeTerm: override.activeTerm ?? activeTerm,
-          loc1: override.loc1 ?? loc1,
-          loc2: override.loc2 ?? loc2,
-          loc3: override.loc3 ?? loc3,
-          loc4: override.loc4 ?? loc4,
-          systemTheme: override.systemTheme ?? systemTheme,
-          globalViewMode: override.globalViewMode ?? globalViewMode,
-          logoName: override.logoName ?? logoName,
-          logoBase64: override.logoBase64 ?? logoBase64,
-          logoUrl: override.logoBase64 ?? logoBase64,
-          stampName: override.stampName ?? stampName,
-          stampBase64: override.stampBase64 ?? stampBase64,
-          levelAssessmentLabels:
-            override.levelAssessmentLabels ?? levelAssessmentLabels,
-          levelsConfig: override.levels ?? levels,
-          deletedClasses: override.deletedClasses ?? deletedClasses,
-          updatedAt: new Date().toISOString(),
-        },
+        buildSettingsPayload(curId, override),
         { merge: true }
       );
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const persistLevelLabels = (
@@ -329,17 +418,20 @@ export default function SchoolSettingsRoom() {
     nextLabelsByLevel: Record<LevelKey, AssessmentLabelsConfig>
   ) => {
     if (typeof window === "undefined") return;
-    localStorage.setItem(
+    safeSetLocalStorage(
       `school_level_assessment_labels_${curId}`,
       JSON.stringify(nextLabelsByLevel)
     );
-    localStorage.setItem(
+    safeSetLocalStorage(
       `school_assessment_labels_${curId}`,
       JSON.stringify(nextLabelsByLevel.primary || DEFAULT_ASSESSMENT_LABELS)
     );
-    syncSettingsToFirestore(curId, { levelAssessmentLabels: nextLabelsByLevel });
+    void syncSettingsToFirestore(curId, {
+      levelAssessmentLabels: nextLabelsByLevel,
+    });
     window.dispatchEvent(new Event("schoolSettingsUpdated"));
   };
+
   const handleUpdateLevelLabel = (
     levelKey: LevelKey,
     field: keyof AssessmentLabelsConfig,
@@ -358,6 +450,7 @@ export default function SchoolSettingsRoom() {
       return next;
     });
   };
+
   const handleResetLevelLabels = (levelKey: LevelKey) => {
     const curId = schoolIdRef.current;
     setLevelAssessmentLabels((prev) => {
@@ -369,7 +462,11 @@ export default function SchoolSettingsRoom() {
       return next;
     });
   };
-  const purgeDeletedClassesAcrossSystem = (curId: string, deletedSet: Set<string>) => {
+
+  const purgeDeletedClassesAcrossSystem = (
+    curId: string,
+    deletedSet: Set<string>
+  ) => {
     if (typeof window === "undefined" || deletedSet.size === 0) return;
     const isDeleted = (name?: string) =>
       Boolean(name && deletedSet.has(name.trim().toLowerCase()));
@@ -378,33 +475,48 @@ export default function SchoolSettingsRoom() {
       try {
         const parsedSubs = JSON.parse(rawSubs);
         if (Array.isArray(parsedSubs)) {
-          const cleanedSubs = parsedSubs.filter((s: any) => !isDeleted(s.classStream));
-          localStorage.setItem(`school_subjects_${curId}`, JSON.stringify(cleanedSubs));
+          const cleanedSubs = parsedSubs.filter(
+            (s: SubjectConfig) => !isDeleted(s.classStream)
+          );
+          safeSetLocalStorage(
+            `school_subjects_${curId}`,
+            JSON.stringify(cleanedSubs)
+          );
           setSubjects(cleanedSubs);
         }
-      } catch (e) {}
+      } catch {}
     }
     const rawStaff = localStorage.getItem(`school_staff_directory_${curId}`);
     if (rawStaff) {
       try {
         const parsedStaff = JSON.parse(rawStaff);
         if (Array.isArray(parsedStaff)) {
-          const cleanedStaff = parsedStaff.map((st: any) =>
-            isDeleted(st.assignedClassStream) ? { ...st, assignedClassStream: "" } : st
+          const cleanedStaff = parsedStaff.map((st: Record<string, unknown>) =>
+            isDeleted(String(st.assignedClassStream || ""))
+              ? { ...st, assignedClassStream: "" }
+              : st
           );
-          localStorage.setItem(`school_staff_directory_${curId}`, JSON.stringify(cleanedStaff));
+          safeSetLocalStorage(
+            `school_staff_directory_${curId}`,
+            JSON.stringify(cleanedStaff)
+          );
         }
-      } catch (e) {}
+      } catch {}
     }
     const rawAlloc = localStorage.getItem(`school_teacher_allocations_${curId}`);
     if (rawAlloc) {
       try {
         const parsedAlloc = JSON.parse(rawAlloc);
         if (Array.isArray(parsedAlloc)) {
-          const cleanedAlloc = parsedAlloc.filter((a: any) => !isDeleted(a.classStream));
-          localStorage.setItem(`school_teacher_allocations_${curId}`, JSON.stringify(cleanedAlloc));
+          const cleanedAlloc = parsedAlloc.filter(
+            (a: Record<string, unknown>) => !isDeleted(String(a.classStream || ""))
+          );
+          safeSetLocalStorage(
+            `school_teacher_allocations_${curId}`,
+            JSON.stringify(cleanedAlloc)
+          );
         }
-      } catch (e) {}
+      } catch {}
     }
     ["school_marks_", "school_student_marks_"].forEach((prefix) => {
       const rawM = localStorage.getItem(`${prefix}${curId}`);
@@ -412,27 +524,37 @@ export default function SchoolSettingsRoom() {
         try {
           const parsedM = JSON.parse(rawM);
           if (Array.isArray(parsedM)) {
-            const cleanedM = parsedM.filter((m: any) => !isDeleted(m.classStream));
-            localStorage.setItem(`${prefix}${curId}`, JSON.stringify(cleanedM));
+            const cleanedM = parsedM.filter(
+              (m: Record<string, unknown>) =>
+                !isDeleted(String(m.classStream || ""))
+            );
+            safeSetLocalStorage(
+              `${prefix}${curId}`,
+              JSON.stringify(cleanedM)
+            );
           }
-        } catch (e) {}
+        } catch {}
       }
     });
   };
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const curId = schoolIdRef.current;
     const storedSchoolsJson = localStorage.getItem("super_admin_schools");
-    let matchedRegSchool: any = null;
+    let matchedRegSchool: Record<string, string> | null = null;
     if (storedSchoolsJson) {
       try {
         const list = JSON.parse(storedSchoolsJson);
-        matchedRegSchool = list.find(
-          (s: any) =>
-            s.tenantCode?.toLowerCase() === curId ||
-            s.schoolName?.toLowerCase().includes(curId)
-        );
-      } catch (e) {}
+        if (Array.isArray(list)) {
+          matchedRegSchool =
+            list.find(
+              (s: Record<string, string>) =>
+                s.tenantCode?.toLowerCase() === curId ||
+                s.schoolName?.toLowerCase().includes(curId)
+            ) || null;
+        }
+      } catch {}
     }
     const defaultName =
       matchedRegSchool?.schoolName ||
@@ -442,19 +564,30 @@ export default function SchoolSettingsRoom() {
         .join(" ");
     const defaultEmail = matchedRegSchool?.ownerEmail || `${curId}@school.rw`;
     const defaultPhone = matchedRegSchool?.ownerPhone || "+250 788 000 000";
+
     const savedName = localStorage.getItem(`school_name_${curId}`);
     const savedEmail = localStorage.getItem(`school_email_${curId}`);
     const savedMotto = localStorage.getItem(`school_motto_${curId}`);
     const savedSlogan = localStorage.getItem(`school_slogan_${curId}`);
     const savedHT = localStorage.getItem(`school_ht_name_${curId}`);
     const savedDOS = localStorage.getItem(`school_dos_name_${curId}`);
-    const savedHTSig = localStorage.getItem(`school_ht_signature_base64_${curId}`);
-    const savedHTSigName = localStorage.getItem(`school_ht_signature_name_${curId}`);
-    const savedDOSSig = localStorage.getItem(`school_dos_signature_base64_${curId}`);
-    const savedDOSSigName = localStorage.getItem(`school_dos_signature_name_${curId}`);
+    const savedHTSig = localStorage.getItem(
+      `school_ht_signature_base64_${curId}`
+    );
+    const savedHTSigName = localStorage.getItem(
+      `school_ht_signature_name_${curId}`
+    );
+    const savedDOSSig = localStorage.getItem(
+      `school_dos_signature_base64_${curId}`
+    );
+    const savedDOSSigName = localStorage.getItem(
+      `school_dos_signature_name_${curId}`
+    );
     const savedPhone1 = localStorage.getItem(`school_phone1_${curId}`);
     const savedPhone2 = localStorage.getItem(`school_phone2_${curId}`);
-    const savedYearsList = localStorage.getItem(`school_academic_years_list_${curId}`);
+    const savedYearsList = localStorage.getItem(
+      `school_academic_years_list_${curId}`
+    );
     const savedYear = localStorage.getItem(`school_academic_year_${curId}`);
     const savedTerm = localStorage.getItem(`school_active_term_${curId}`);
     const savedLoc1 = localStorage.getItem(`school_loc1_${curId}`);
@@ -462,7 +595,9 @@ export default function SchoolSettingsRoom() {
     const savedLoc3 = localStorage.getItem(`school_loc3_${curId}`);
     const savedLoc4 = localStorage.getItem(`school_loc4_${curId}`);
     const savedTheme = localStorage.getItem(`school_system_theme_${curId}`);
-    const savedViewMode = localStorage.getItem(`school_global_view_mode_${curId}`);
+    const savedViewMode = localStorage.getItem(
+      `school_global_view_mode_${curId}`
+    );
     const savedLogo = localStorage.getItem(`school_logo_base64_${curId}`);
     const savedLogoName = localStorage.getItem(`school_logo_name_${curId}`);
     const savedStamp = localStorage.getItem(`school_stamp_base64_${curId}`);
@@ -474,9 +609,12 @@ export default function SchoolSettingsRoom() {
       `school_assessment_labels_${curId}`
     );
     const savedLevels = localStorage.getItem(`school_levels_v2_${curId}`);
-    const savedDeletedClasses = localStorage.getItem(`school_deleted_classes_${curId}`);
+    const savedDeletedClasses = localStorage.getItem(
+      `school_deleted_classes_${curId}`
+    );
     const savedClasses = localStorage.getItem(`school_classes_${curId}`);
     const savedSubjects = localStorage.getItem(`school_subjects_${curId}`);
+
     setSchoolName(savedName || defaultName);
     setSchoolEmail(savedEmail || defaultEmail);
     if (savedMotto) setSchoolMotto(savedMotto);
@@ -492,7 +630,7 @@ export default function SchoolSettingsRoom() {
     if (savedYearsList) {
       try {
         setAcademicYearsList(JSON.parse(savedYearsList));
-      } catch (e) {}
+      } catch {}
     }
     if (savedYear) setAcademicYear(savedYear);
     if (savedTerm) setActiveTerm(savedTerm);
@@ -500,17 +638,22 @@ export default function SchoolSettingsRoom() {
     if (savedLoc2 !== null) setLoc2(savedLoc2);
     if (savedLoc3 !== null) setLoc3(savedLoc3);
     if (savedLoc4 !== null) setLoc4(savedLoc4);
-    if (savedTheme) setSystemTheme(savedTheme as any);
-    if (savedViewMode) setGlobalViewMode(savedViewMode as any);
+    if (savedTheme) setSystemTheme(savedTheme as "light" | "dark" | "system");
+    if (savedViewMode)
+      setGlobalViewMode(savedViewMode as "small" | "medium" | "large");
     if (savedLogo) setLogoBase64(savedLogo);
     if (savedLogoName) setLogoName(savedLogoName);
     if (savedStamp) setStampBase64(savedStamp);
     if (savedStampName) setStampName(savedStampName);
+
     let legacyLabels = { ...DEFAULT_ASSESSMENT_LABELS };
     if (savedLegacyAssessmentLabels) {
       try {
-        legacyLabels = { ...legacyLabels, ...JSON.parse(savedLegacyAssessmentLabels) };
-      } catch (e) {}
+        legacyLabels = {
+          ...legacyLabels,
+          ...JSON.parse(savedLegacyAssessmentLabels),
+        };
+      } catch {}
     }
     const initialLevelLabels: Record<LevelKey, AssessmentLabelsConfig> = {
       nursery: { ...legacyLabels },
@@ -539,9 +682,10 @@ export default function SchoolSettingsRoom() {
             };
           }
         });
-      } catch (e) {}
+      } catch {}
     }
     setLevelAssessmentLabels(initialLevelLabels);
+
     let parsedLevels: Record<LevelKey, LevelConfig> = {
       nursery: { enabled: true, language: "English", midtermsCount: "1" },
       primary: { enabled: true, language: "Kinyarwanda", midtermsCount: "2" },
@@ -551,145 +695,205 @@ export default function SchoolSettingsRoom() {
     if (savedLevels) {
       try {
         parsedLevels = { ...parsedLevels, ...JSON.parse(savedLevels) };
-      } catch (e) {}
+      } catch {}
     }
     setLevels(parsedLevels);
-    const firstEnabled = LEVEL_METADATA.find((m) => parsedLevels[m.key]?.enabled);
+
+    const firstEnabled = LEVEL_METADATA.find(
+      (m) => parsedLevels[m.key]?.enabled
+    );
     if (firstEnabled) {
       setSelectedLevelTab(firstEnabled.key);
     }
+
     let deletedArr: string[] = [];
     if (savedDeletedClasses) {
       try {
         deletedArr = JSON.parse(savedDeletedClasses);
         setDeletedClasses(deletedArr);
-      } catch (e) {}
+      } catch {}
     }
     const deletedSet = new Set(deletedArr.map((x) => x.trim().toLowerCase()));
-    let initialClasses: ClassStreamConfig[] = [{ id: "c1", level: "primary", name: "P1 A" }];
+
+    let initialClasses: ClassStreamConfig[] = [
+      { id: "c1", level: "primary", name: "P1 A" },
+    ];
     if (savedClasses) {
       try {
         initialClasses = JSON.parse(savedClasses);
-      } catch (e) {}
+      } catch {}
     }
     const filteredSortedClasses = sortClassesIntelligently(
-      initialClasses.filter((c) => !deletedSet.has(c.name.trim().toLowerCase()))
+      initialClasses.filter(
+        (c) => !deletedSet.has(c.name.trim().toLowerCase())
+      )
     );
     setClassStreams(filteredSortedClasses);
+
     if (savedSubjects) {
       try {
         const parsedSubs: SubjectConfig[] = JSON.parse(savedSubjects);
-        setSubjects(parsedSubs.filter((s) => !deletedSet.has(s.classStream.trim().toLowerCase())));
-      } catch (e) {}
+        setSubjects(
+          parsedSubs.filter(
+            (s) => !deletedSet.has(s.classStream.trim().toLowerCase())
+          )
+        );
+      } catch {}
     }
 
-    // Hydrate school profile & settings from Firestore
     getDoc(doc(db, "schools", curId))
       .then((snap) => {
         if (!snap.exists()) return;
         const data = snap.data();
         if (data.schoolName) {
           setSchoolName(String(data.schoolName));
-          localStorage.setItem(`school_name_${curId}`, String(data.schoolName));
+          safeSetLocalStorage(`school_name_${curId}`, String(data.schoolName));
         }
         if (data.schoolEmail) {
           setSchoolEmail(String(data.schoolEmail));
-          localStorage.setItem(`school_email_${curId}`, String(data.schoolEmail));
+          safeSetLocalStorage(`school_email_${curId}`, String(data.schoolEmail));
         }
         if (data.schoolMotto) {
           setSchoolMotto(String(data.schoolMotto));
-          localStorage.setItem(`school_motto_${curId}`, String(data.schoolMotto));
+          safeSetLocalStorage(`school_motto_${curId}`, String(data.schoolMotto));
         }
         if (typeof data.schoolSlogan === "string") {
           setSchoolSlogan(data.schoolSlogan);
-          localStorage.setItem(`school_slogan_${curId}`, data.schoolSlogan);
+          safeSetLocalStorage(`school_slogan_${curId}`, data.schoolSlogan);
         }
         if (typeof data.headTeacherName === "string") {
           setHeadTeacherName(data.headTeacherName);
-          localStorage.setItem(`school_ht_name_${curId}`, data.headTeacherName);
+          safeSetLocalStorage(`school_ht_name_${curId}`, data.headTeacherName);
         }
         if (typeof data.dosName === "string") {
           setDosName(data.dosName);
-          localStorage.setItem(`school_dos_name_${curId}`, data.dosName);
+          safeSetLocalStorage(`school_dos_name_${curId}`, data.dosName);
         }
-        if (typeof data.headTeacherSignatureBase64 === "string" && data.headTeacherSignatureBase64) {
+        if (
+          typeof data.headTeacherSignatureBase64 === "string" &&
+          data.headTeacherSignatureBase64
+        ) {
           setHeadTeacherSignatureBase64(data.headTeacherSignatureBase64);
-          localStorage.setItem(`school_ht_signature_base64_${curId}`, data.headTeacherSignatureBase64);
+          safeSetLocalStorage(
+            `school_ht_signature_base64_${curId}`,
+            data.headTeacherSignatureBase64
+          );
         }
         if (typeof data.headTeacherSignatureName === "string") {
           setHeadTeacherSignatureName(data.headTeacherSignatureName);
-          localStorage.setItem(`school_ht_signature_name_${curId}`, data.headTeacherSignatureName);
+          safeSetLocalStorage(
+            `school_ht_signature_name_${curId}`,
+            data.headTeacherSignatureName
+          );
         }
-        if (typeof data.dosSignatureBase64 === "string" && data.dosSignatureBase64) {
+        if (
+          typeof data.dosSignatureBase64 === "string" &&
+          data.dosSignatureBase64
+        ) {
           setDosSignatureBase64(data.dosSignatureBase64);
-          localStorage.setItem(`school_dos_signature_base64_${curId}`, data.dosSignatureBase64);
+          safeSetLocalStorage(
+            `school_dos_signature_base64_${curId}`,
+            data.dosSignatureBase64
+          );
         }
         if (typeof data.dosSignatureName === "string") {
           setDosSignatureName(data.dosSignatureName);
-          localStorage.setItem(`school_dos_signature_name_${curId}`, data.dosSignatureName);
+          safeSetLocalStorage(
+            `school_dos_signature_name_${curId}`,
+            data.dosSignatureName
+          );
         }
         if (typeof data.phone1 === "string" && data.phone1) {
           setPhone1(data.phone1);
-          localStorage.setItem(`school_phone1_${curId}`, data.phone1);
+          safeSetLocalStorage(`school_phone1_${curId}`, data.phone1);
         }
         if (typeof data.phone2 === "string") {
           setPhone2(data.phone2);
-          localStorage.setItem(`school_phone2_${curId}`, data.phone2);
+          safeSetLocalStorage(`school_phone2_${curId}`, data.phone2);
         }
-        if (Array.isArray(data.academicYearsList) && data.academicYearsList.length > 0) {
-          const cleanYrs = data.academicYearsList.map(String).filter((y) => y !== "ADD_NEW");
+        if (
+          Array.isArray(data.academicYearsList) &&
+          data.academicYearsList.length > 0
+        ) {
+          const cleanYrs = data.academicYearsList
+            .map(String)
+            .filter((y) => y !== "ADD_NEW");
           setAcademicYearsList(cleanYrs);
-          localStorage.setItem(`school_academic_years_list_${curId}`, JSON.stringify(cleanYrs));
+          safeSetLocalStorage(
+            `school_academic_years_list_${curId}`,
+            JSON.stringify(cleanYrs)
+          );
         }
         if (data.academicYear) {
           setAcademicYear(String(data.academicYear));
-          localStorage.setItem(`school_academic_year_${curId}`, String(data.academicYear));
+          safeSetLocalStorage(
+            `school_academic_year_${curId}`,
+            String(data.academicYear)
+          );
         }
         if (data.activeTerm) {
           setActiveTerm(String(data.activeTerm));
-          localStorage.setItem(`school_active_term_${curId}`, String(data.activeTerm));
+          safeSetLocalStorage(
+            `school_active_term_${curId}`,
+            String(data.activeTerm)
+          );
         }
         if (typeof data.loc1 === "string") {
           setLoc1(data.loc1);
-          localStorage.setItem(`school_loc1_${curId}`, data.loc1);
+          safeSetLocalStorage(`school_loc1_${curId}`, data.loc1);
         }
         if (typeof data.loc2 === "string") {
           setLoc2(data.loc2);
-          localStorage.setItem(`school_loc2_${curId}`, data.loc2);
+          safeSetLocalStorage(`school_loc2_${curId}`, data.loc2);
         }
         if (typeof data.loc3 === "string") {
           setLoc3(data.loc3);
-          localStorage.setItem(`school_loc3_${curId}`, data.loc3);
+          safeSetLocalStorage(`school_loc3_${curId}`, data.loc3);
         }
         if (typeof data.loc4 === "string") {
           setLoc4(data.loc4);
-          localStorage.setItem(`school_loc4_${curId}`, data.loc4);
+          safeSetLocalStorage(`school_loc4_${curId}`, data.loc4);
         }
         const remoteLogo = data.logoBase64 || data.logoUrl || "";
         if (remoteLogo) {
           setLogoBase64(String(remoteLogo));
-          localStorage.setItem(`school_logo_base64_${curId}`, String(remoteLogo));
+          safeSetLocalStorage(
+            `school_logo_base64_${curId}`,
+            String(remoteLogo)
+          );
         }
         if (typeof data.logoName === "string") {
           setLogoName(data.logoName);
-          localStorage.setItem(`school_logo_name_${curId}`, data.logoName);
+          safeSetLocalStorage(`school_logo_name_${curId}`, data.logoName);
         }
         if (typeof data.stampBase64 === "string" && data.stampBase64) {
           setStampBase64(data.stampBase64);
-          localStorage.setItem(`school_stamp_base64_${curId}`, data.stampBase64);
+          safeSetLocalStorage(
+            `school_stamp_base64_${curId}`,
+            data.stampBase64
+          );
         }
         if (typeof data.stampName === "string") {
           setStampName(data.stampName);
-          localStorage.setItem(`school_stamp_name_${curId}`, data.stampName);
+          safeSetLocalStorage(`school_stamp_name_${curId}`, data.stampName);
         }
         if (data.levelsConfig && typeof data.levelsConfig === "object") {
           const mergedLvls = { ...parsedLevels, ...data.levelsConfig };
           setLevels(mergedLvls);
-          localStorage.setItem(`school_levels_v2_${curId}`, JSON.stringify(mergedLvls));
+          safeSetLocalStorage(
+            `school_levels_v2_${curId}`,
+            JSON.stringify(mergedLvls)
+          );
         }
-        if (data.levelAssessmentLabels && typeof data.levelAssessmentLabels === "object") {
-          setLevelAssessmentLabels((prev) => ({ ...prev, ...data.levelAssessmentLabels }));
-          localStorage.setItem(
+        if (
+          data.levelAssessmentLabels &&
+          typeof data.levelAssessmentLabels === "object"
+        ) {
+          setLevelAssessmentLabels((prev) => ({
+            ...prev,
+            ...data.levelAssessmentLabels,
+          }));
+          safeSetLocalStorage(
             `school_level_assessment_labels_${curId}`,
             JSON.stringify(data.levelAssessmentLabels)
           );
@@ -697,7 +901,10 @@ export default function SchoolSettingsRoom() {
         if (Array.isArray(data.deletedClasses)) {
           const cleanDel = data.deletedClasses.map(String);
           setDeletedClasses(cleanDel);
-          localStorage.setItem(`school_deleted_classes_${curId}`, JSON.stringify(cleanDel));
+          safeSetLocalStorage(
+            `school_deleted_classes_${curId}`,
+            JSON.stringify(cleanDel)
+          );
         }
       })
       .catch(() => {});
@@ -723,7 +930,7 @@ export default function SchoolSettingsRoom() {
         });
         const sorted = sortClassesIntelligently(remoteClasses);
         setClassStreams(sorted);
-        localStorage.setItem(`school_classes_${curId}`, JSON.stringify(sorted));
+        safeSetLocalStorage(`school_classes_${curId}`, JSON.stringify(sorted));
       },
       () => {}
     );
@@ -752,7 +959,10 @@ export default function SchoolSettingsRoom() {
           };
         });
         setSubjects(remoteSubjects);
-        localStorage.setItem(`school_subjects_${curId}`, JSON.stringify(remoteSubjects));
+        safeSetLocalStorage(
+          `school_subjects_${curId}`,
+          JSON.stringify(remoteSubjects)
+        );
       },
       () => {}
     );
@@ -762,6 +972,7 @@ export default function SchoolSettingsRoom() {
       unsubSubjects();
     };
   }, []);
+
   useEffect(() => {
     if (typeof document !== "undefined") {
       const root = document.documentElement;
@@ -771,7 +982,9 @@ export default function SchoolSettingsRoom() {
       } else if (systemTheme === "light") {
         root.classList.remove("dark");
       } else {
-        const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const prefersDark = window.matchMedia(
+          "(prefers-color-scheme: dark)"
+        ).matches;
         if (prefersDark) root.classList.add("dark");
         else root.classList.remove("dark");
       }
@@ -779,17 +992,25 @@ export default function SchoolSettingsRoom() {
       if (globalViewMode === "small") root.style.fontSize = "14px";
       else if (globalViewMode === "large") root.style.fontSize = "18px";
       else root.style.fontSize = "16px";
-      localStorage.setItem(`school_system_theme_${curId}`, systemTheme);
-      localStorage.setItem(`school_global_view_mode_${curId}`, globalViewMode);
+      safeSetLocalStorage(`school_system_theme_${curId}`, systemTheme);
+      safeSetLocalStorage(`school_global_view_mode_${curId}`, globalViewMode);
       window.dispatchEvent(new Event("schoolSettingsUpdated"));
     }
   }, [systemTheme, globalViewMode]);
-  const enabledLevelsList = LEVEL_METADATA.filter((lvl) => levels[lvl.key].enabled);
+
+  const enabledLevelsList = LEVEL_METADATA.filter(
+    (lvl) => levels[lvl.key].enabled
+  );
+
   useEffect(() => {
-    if (enabledLevelsList.length > 0 && !enabledLevelsList.some((l) => l.key === selectedLevelTab)) {
+    if (
+      enabledLevelsList.length > 0 &&
+      !enabledLevelsList.some((l) => l.key === selectedLevelTab)
+    ) {
       setSelectedLevelTab(enabledLevelsList[0].key);
     }
   }, [enabledLevelsList, selectedLevelTab]);
+
   const handleAddNewAcademicYear = () => {
     const curId = schoolIdRef.current;
     const validYears = academicYearsList.filter((y) => y !== "ADD_NEW");
@@ -804,11 +1025,12 @@ export default function SchoolSettingsRoom() {
         const updatedList = [...validYears, nextYearStr];
         setAcademicYearsList(updatedList);
         setAcademicYear(nextYearStr);
-        if (typeof window !== "undefined") {
-          localStorage.setItem(`school_academic_years_list_${curId}`, JSON.stringify(updatedList));
-          localStorage.setItem(`school_academic_year_${curId}`, nextYearStr);
-        }
-        syncSettingsToFirestore(curId, {
+        safeSetLocalStorage(
+          `school_academic_years_list_${curId}`,
+          JSON.stringify(updatedList)
+        );
+        safeSetLocalStorage(`school_academic_year_${curId}`, nextYearStr);
+        void syncSettingsToFirestore(curId, {
           academicYearsList: updatedList,
           academicYear: nextYearStr,
         });
@@ -817,6 +1039,7 @@ export default function SchoolSettingsRoom() {
       }
     }
   };
+
   const handleImageUpload = (
     e: React.ChangeEvent<HTMLInputElement>,
     onDone: (fileName: string, base64: string) => void,
@@ -824,40 +1047,57 @@ export default function SchoolSettingsRoom() {
   ) => {
     const curId = schoolIdRef.current;
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const base64String = reader.result as string;
-        onDone(file.name, base64String);
-        if (typeof window !== "undefined") {
-          localStorage.setItem(`${storagePrefix}_base64_${curId}`, base64String);
-          localStorage.setItem(`${storagePrefix}_name_${curId}`, file.name);
-        }
-        if (storagePrefix === "school_logo") {
-          syncSettingsToFirestore(curId, { logoBase64: base64String, logoName: file.name });
-        } else if (storagePrefix === "school_stamp") {
-          syncSettingsToFirestore(curId, { stampBase64: base64String, stampName: file.name });
-        } else if (storagePrefix === "school_ht_signature") {
-          syncSettingsToFirestore(curId, {
-            headTeacherSignatureBase64: base64String,
-            headTeacherSignatureName: file.name,
-          });
-        } else if (storagePrefix === "school_dos_signature") {
-          syncSettingsToFirestore(curId, {
-            dosSignatureBase64: base64String,
-            dosSignatureName: file.name,
-          });
-        }
-      };
-      reader.readAsDataURL(file);
-    }
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const base64String = reader.result as string;
+      onDone(file.name, base64String);
+      const savedOk = safeSetLocalStorage(
+        `${storagePrefix}_base64_${curId}`,
+        base64String
+      );
+      safeSetLocalStorage(`${storagePrefix}_name_${curId}`, file.name);
+      if (!savedOk) {
+        setErrorMessage(
+          `Image "${file.name}" is too large for browser cache; try a smaller image.`
+        );
+      }
+      if (storagePrefix === "school_logo") {
+        void syncSettingsToFirestore(curId, {
+          logoBase64: base64String,
+          logoName: file.name,
+        });
+      } else if (storagePrefix === "school_stamp") {
+        void syncSettingsToFirestore(curId, {
+          stampBase64: base64String,
+          stampName: file.name,
+        });
+      } else if (storagePrefix === "school_ht_signature") {
+        void syncSettingsToFirestore(curId, {
+          headTeacherSignatureBase64: base64String,
+          headTeacherSignatureName: file.name,
+        });
+      } else if (storagePrefix === "school_dos_signature") {
+        void syncSettingsToFirestore(curId, {
+          dosSignatureBase64: base64String,
+          dosSignatureName: file.name,
+        });
+      }
+    };
+    reader.readAsDataURL(file);
   };
+
   useEffect(() => {
     setLevelSubjectDrafts((prev) => {
       const updated = { ...prev };
       (Object.keys(updated) as LevelKey[]).forEach((lvl) => {
-        const available = sortClassesIntelligently(classStreams.filter((c) => c.level === lvl));
-        if (available.length > 0 && !available.some((c) => c.name === updated[lvl].classStream)) {
+        const available = sortClassesIntelligently(
+          classStreams.filter((c) => c.level === lvl)
+        );
+        if (
+          available.length > 0 &&
+          !available.some((c) => c.name === updated[lvl].classStream)
+        ) {
           updated[lvl] = { ...updated[lvl], classStream: available[0].name };
         } else if (available.length === 0) {
           updated[lvl] = { ...updated[lvl], classStream: "" };
@@ -868,8 +1108,13 @@ export default function SchoolSettingsRoom() {
     setSelectedViewStreams((prev) => {
       const updated = { ...prev };
       (Object.keys(updated) as LevelKey[]).forEach((lvl) => {
-        const available = sortClassesIntelligently(classStreams.filter((c) => c.level === lvl));
-        if (available.length > 0 && !available.some((c) => c.name === updated[lvl])) {
+        const available = sortClassesIntelligently(
+          classStreams.filter((c) => c.level === lvl)
+        );
+        if (
+          available.length > 0 &&
+          !available.some((c) => c.name === updated[lvl])
+        ) {
           updated[lvl] = available[0].name;
         } else if (available.length === 0) {
           updated[lvl] = "";
@@ -878,6 +1123,7 @@ export default function SchoolSettingsRoom() {
       return updated;
     });
   }, [classStreams]);
+
   const handleAddClassForLevel = async (levelKey: LevelKey) => {
     const curId = schoolIdRef.current;
     const rawName = newClassInputs[levelKey]?.trim();
@@ -887,7 +1133,9 @@ export default function SchoolSettingsRoom() {
     }
     const upperName = rawName.toUpperCase();
     const exists = classStreams.some(
-      (c) => c.level === levelKey && c.name.toLowerCase() === upperName.toLowerCase()
+      (c) =>
+        c.level === levelKey &&
+        c.name.toLowerCase() === upperName.toLowerCase()
     );
     if (exists) {
       alert("This class name is already registered under this level.");
@@ -902,27 +1150,41 @@ export default function SchoolSettingsRoom() {
       level: levelKey,
       name: upperName,
     };
-    const updatedClasses = sortClassesIntelligently([...classStreams, newClassEntry]);
+    const updatedClasses = sortClassesIntelligently([
+      ...classStreams,
+      newClassEntry,
+    ]);
     setClassStreams(updatedClasses);
     setNewClassInputs((prev) => ({ ...prev, [levelKey]: "" }));
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_deleted_classes_${curId}`, JSON.stringify(nextDeleted));
-      localStorage.setItem(`school_classes_${curId}`, JSON.stringify(updatedClasses));
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
-    }
+    safeSetLocalStorage(
+      `school_deleted_classes_${curId}`,
+      JSON.stringify(nextDeleted)
+    );
+    safeSetLocalStorage(
+      `school_classes_${curId}`,
+      JSON.stringify(updatedClasses)
+    );
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
     try {
-      await setDoc(doc(db, "schools", curId, "classes", newClassEntry.id), newClassEntry, {
-        merge: true,
-      });
+      await setDoc(
+        doc(db, "schools", curId, "classes", newClassEntry.id),
+        newClassEntry,
+        { merge: true }
+      );
       await syncSettingsToFirestore(curId, { deletedClasses: nextDeleted });
     } catch {}
   };
+
   const handleRemoveClassStream = async (id: string) => {
     const curId = schoolIdRef.current;
     const target = classStreams.find((c) => c.id === id);
-    const updatedClasses = sortClassesIntelligently(classStreams.filter((c) => c.id !== id));
+    const updatedClasses = sortClassesIntelligently(
+      classStreams.filter((c) => c.id !== id)
+    );
     setClassStreams(updatedClasses);
-    const nextDeletedSet = new Set(deletedClasses.map((d) => d.trim().toLowerCase()));
+    const nextDeletedSet = new Set(
+      deletedClasses.map((d) => d.trim().toLowerCase())
+    );
     if (target?.name) {
       nextDeletedSet.add(target.name.trim().toLowerCase());
     }
@@ -931,23 +1193,32 @@ export default function SchoolSettingsRoom() {
     const removedSubjects = subjects.filter(
       (s) =>
         s.level === target?.level &&
-        s.classStream.trim().toLowerCase() === (target?.name || "").trim().toLowerCase()
+        s.classStream.trim().toLowerCase() ===
+          (target?.name || "").trim().toLowerCase()
     );
     const updatedSubjects = subjects.filter(
       (s) =>
         !(
           s.level === target?.level &&
-          s.classStream.trim().toLowerCase() === (target?.name || "").trim().toLowerCase()
+          s.classStream.trim().toLowerCase() ===
+            (target?.name || "").trim().toLowerCase()
         )
     );
     setSubjects(updatedSubjects);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_deleted_classes_${curId}`, JSON.stringify(nextDeletedList));
-      localStorage.setItem(`school_classes_${curId}`, JSON.stringify(updatedClasses));
-      localStorage.setItem(`school_subjects_${curId}`, JSON.stringify(updatedSubjects));
-      purgeDeletedClassesAcrossSystem(curId, nextDeletedSet);
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
-    }
+    safeSetLocalStorage(
+      `school_deleted_classes_${curId}`,
+      JSON.stringify(nextDeletedList)
+    );
+    safeSetLocalStorage(
+      `school_classes_${curId}`,
+      JSON.stringify(updatedClasses)
+    );
+    safeSetLocalStorage(
+      `school_subjects_${curId}`,
+      JSON.stringify(updatedSubjects)
+    );
+    purgeDeletedClassesAcrossSystem(curId, nextDeletedSet);
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
     try {
       await deleteDoc(doc(db, "schools", curId, "classes", id));
       for (const rs of removedSubjects) {
@@ -960,7 +1231,12 @@ export default function SchoolSettingsRoom() {
       setTimeout(() => setSuccessMessage(""), 3500);
     }
   };
-  const handleMoveClassInLevel = (levelKey: LevelKey, classId: string, direction: "up" | "down") => {
+
+  const handleMoveClassInLevel = (
+    levelKey: LevelKey,
+    classId: string,
+    direction: "up" | "down"
+  ) => {
     const curId = schoolIdRef.current;
     const levelOnly = classStreams.filter((c) => c.level === levelKey);
     const otherLevels = classStreams.filter((c) => c.level !== levelKey);
@@ -974,24 +1250,24 @@ export default function SchoolSettingsRoom() {
     reorderedLevel[swapIdx] = temp;
     const merged = [...otherLevels, ...reorderedLevel];
     setClassStreams(merged);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_classes_${curId}`, JSON.stringify(merged));
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
-    }
+    safeSetLocalStorage(`school_classes_${curId}`, JSON.stringify(merged));
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
   };
+
   const handleIntelligentSortLevelClasses = (levelKey: LevelKey) => {
     const curId = schoolIdRef.current;
     const otherLevels = classStreams.filter((c) => c.level !== levelKey);
-    const sortedLevel = sortClassesIntelligently(classStreams.filter((c) => c.level === levelKey));
+    const sortedLevel = sortClassesIntelligently(
+      classStreams.filter((c) => c.level === levelKey)
+    );
     const merged = [...otherLevels, ...sortedLevel];
     setClassStreams(merged);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_classes_${curId}`, JSON.stringify(merged));
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
-    }
+    safeSetLocalStorage(`school_classes_${curId}`, JSON.stringify(merged));
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
     setSuccessMessage("Classes arranged in order.");
     setTimeout(() => setSuccessMessage(""), 3000);
   };
+
   const handleSaveClassEdit = async (id: string, levelKey: LevelKey) => {
     const curId = schoolIdRef.current;
     const trimmed = editClassName.trim();
@@ -1024,11 +1300,15 @@ export default function SchoolSettingsRoom() {
     });
     setSubjects(updatedSubjects);
     setEditingClassId(null);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_classes_${curId}`, JSON.stringify(updatedClasses));
-      localStorage.setItem(`school_subjects_${curId}`, JSON.stringify(updatedSubjects));
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
-    }
+    safeSetLocalStorage(
+      `school_classes_${curId}`,
+      JSON.stringify(updatedClasses)
+    );
+    safeSetLocalStorage(
+      `school_subjects_${curId}`,
+      JSON.stringify(updatedSubjects)
+    );
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
     try {
       await setDoc(
         doc(db, "schools", curId, "classes", id),
@@ -1038,7 +1318,9 @@ export default function SchoolSettingsRoom() {
       const batch = writeBatch(db);
       for (const sub of updatedSubjects) {
         if (sub.level === levelKey && sub.classStream === newNameUpper) {
-          batch.set(doc(db, "schools", curId, "subjects", sub.id), sub, { merge: true });
+          batch.set(doc(db, "schools", curId, "subjects", sub.id), sub, {
+            merge: true,
+          });
         }
       }
       await batch.commit();
@@ -1046,11 +1328,14 @@ export default function SchoolSettingsRoom() {
     setSuccessMessage(`Updated class name to ${newNameUpper}.`);
     setTimeout(() => setSuccessMessage(""), 3500);
   };
+
   const handleAddSubjectForLevel = async (levelKey: LevelKey) => {
     const curId = schoolIdRef.current;
     const draft = levelSubjectDrafts[levelKey];
     if (!draft.classStream) {
-      alert("Please register at least one Class Stream in this level before adding subjects.");
+      alert(
+        "Please register at least one Class Stream in this level before adding subjects."
+      );
       return;
     }
     if (!draft.name.trim()) {
@@ -1075,14 +1360,17 @@ export default function SchoolSettingsRoom() {
     };
     const updatedSubjects = [...subjects, newEntry];
     setSubjects(updatedSubjects);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_subjects_${curId}`, JSON.stringify(updatedSubjects));
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
-    }
+    safeSetLocalStorage(
+      `school_subjects_${curId}`,
+      JSON.stringify(updatedSubjects)
+    );
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
     try {
-      await setDoc(doc(db, "schools", curId, "subjects", newEntry.id), newEntry, {
-        merge: true,
-      });
+      await setDoc(
+        doc(db, "schools", curId, "subjects", newEntry.id),
+        newEntry,
+        { merge: true }
+      );
     } catch {}
     setLevelSubjectDrafts((prev) => ({
       ...prev,
@@ -1095,46 +1383,60 @@ export default function SchoolSettingsRoom() {
       },
     }));
   };
+
   const confirmDeleteSubject = async () => {
     const curId = schoolIdRef.current;
     if (!deletingSubject) return;
     const targetId = deletingSubject.id;
     const updated = subjects.filter((s) => s.id !== targetId);
     setSubjects(updated);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_subjects_${curId}`, JSON.stringify(updated));
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
-    }
+    safeSetLocalStorage(`school_subjects_${curId}`, JSON.stringify(updated));
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
     try {
       await deleteDoc(doc(db, "schools", curId, "subjects", targetId));
     } catch {}
-    setSuccessMessage(`Removed "${deletingSubject.name}" from ${deletingSubject.classStream}.`);
+    setSuccessMessage(
+      `Removed "${deletingSubject.name}" from ${deletingSubject.classStream}.`
+    );
     setDeletingSubject(null);
     setTimeout(() => setSuccessMessage(""), 3500);
   };
+
   const handleStartEdit = (subject: SubjectConfig) => {
     setEditingSubjectId(subject.id);
     setEditForm({ ...subject });
   };
+
   const handleSaveEdit = async (id: string) => {
     const curId = schoolIdRef.current;
-    if (editForm.testsMax < 0 || editForm.midtermsMax < 0 || editForm.examsMax < 0) {
+    if (
+      editForm.testsMax < 0 ||
+      editForm.midtermsMax < 0 ||
+      editForm.examsMax < 0
+    ) {
       alert("Maximum marks cannot be negative.");
       return;
     }
-    const nextEntry: SubjectConfig = { ...editForm, name: editForm.name.toUpperCase() };
+    const nextEntry: SubjectConfig = {
+      ...editForm,
+      name: editForm.name.toUpperCase(),
+    };
     const updated = subjects.map((s) => (s.id === id ? nextEntry : s));
     setSubjects(updated);
     setEditingSubjectId(null);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_subjects_${curId}`, JSON.stringify(updated));
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
-    }
+    safeSetLocalStorage(`school_subjects_${curId}`, JSON.stringify(updated));
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
     try {
-      await setDoc(doc(db, "schools", curId, "subjects", id), nextEntry, { merge: true });
+      await setDoc(doc(db, "schools", curId, "subjects", id), nextEntry, {
+        merge: true,
+      });
     } catch {}
   };
-  const handleCopySubjectsToLevelClasses = async (levelKey: LevelKey, sourceClass: string) => {
+
+  const handleCopySubjectsToLevelClasses = async (
+    levelKey: LevelKey,
+    sourceClass: string
+  ) => {
     const curId = schoolIdRef.current;
     const sourceSubjects = subjects.filter(
       (s) => s.level === levelKey && s.classStream === sourceClass
@@ -1151,12 +1453,15 @@ export default function SchoolSettingsRoom() {
       alert("No other classes found in this level to copy into.");
       return;
     }
-    let updatedSubjects = [...subjects];
+    const updatedSubjects = [...subjects];
     const addedEntries: SubjectConfig[] = [];
     targetClasses.forEach((targetClass) => {
       sourceSubjects.forEach((src) => {
         const exists = updatedSubjects.some(
-          (s) => s.level === levelKey && s.classStream === targetClass && s.name === src.name
+          (s) =>
+            s.level === levelKey &&
+            s.classStream === targetClass &&
+            s.name === src.name
         );
         if (!exists) {
           const copyEntry: SubjectConfig = {
@@ -1170,128 +1475,180 @@ export default function SchoolSettingsRoom() {
       });
     });
     setSubjects(updatedSubjects);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_subjects_${curId}`, JSON.stringify(updatedSubjects));
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
-    }
+    safeSetLocalStorage(
+      `school_subjects_${curId}`,
+      JSON.stringify(updatedSubjects)
+    );
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
     if (addedEntries.length > 0) {
       try {
         const batch = writeBatch(db);
         for (const item of addedEntries) {
-          batch.set(doc(db, "schools", curId, "subjects", item.id), item, { merge: true });
+          batch.set(doc(db, "schools", curId, "subjects", item.id), item, {
+            merge: true,
+          });
         }
         await batch.commit();
       } catch {}
     }
-    alert(`Copied subjects from ${sourceClass} to remaining classes in this level.`);
+    alert(
+      `Copied subjects from ${sourceClass} to remaining classes in this level.`
+    );
   };
+
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingAll) return;
+
+    setIsSavingAll(true);
+    setErrorMessage("");
+    setSuccessMessage("");
+
     const curId = schoolIdRef.current;
     const sortedClasses = sortClassesIntelligently(classStreams);
-    const activeClassNames = new Set(sortedClasses.map((c) => c.name.trim().toLowerCase()));
-    const deletedSet = new Set(deletedClasses.map((d) => d.trim().toLowerCase()));
+    const activeClassNames = new Set(
+      sortedClasses.map((c) => c.name.trim().toLowerCase())
+    );
+    const deletedSet = new Set(
+      deletedClasses.map((d) => d.trim().toLowerCase())
+    );
     const cleanedSubjects = subjects.filter((s) => {
       const key = s.classStream.trim().toLowerCase();
       return !deletedSet.has(key) && activeClassNames.has(key);
     });
     const cleanedLevelLabels: Record<LevelKey, AssessmentLabelsConfig> = {
-      nursery: {
-        testsLabel: levelAssessmentLabels.nursery.testsLabel,
-        midtermsLabel: levelAssessmentLabels.nursery.midtermsLabel,
-        examsLabel: levelAssessmentLabels.nursery.examsLabel,
-      },
-      primary: {
-        testsLabel: levelAssessmentLabels.primary.testsLabel,
-        midtermsLabel: levelAssessmentLabels.primary.midtermsLabel,
-        examsLabel: levelAssessmentLabels.primary.examsLabel,
-      },
-      oLevel: {
-        testsLabel: levelAssessmentLabels.oLevel.testsLabel,
-        midtermsLabel: levelAssessmentLabels.oLevel.midtermsLabel,
-        examsLabel: levelAssessmentLabels.oLevel.examsLabel,
-      },
-      aLevel: {
-        testsLabel: levelAssessmentLabels.aLevel.testsLabel,
-        midtermsLabel: levelAssessmentLabels.aLevel.midtermsLabel,
-        examsLabel: levelAssessmentLabels.aLevel.examsLabel,
-      },
+      nursery: { ...levelAssessmentLabels.nursery },
+      primary: { ...levelAssessmentLabels.primary },
+      oLevel: { ...levelAssessmentLabels.oLevel },
+      aLevel: { ...levelAssessmentLabels.aLevel },
     };
+
     setClassStreams(sortedClasses);
     setSubjects(cleanedSubjects);
     setLevelAssessmentLabels(cleanedLevelLabels);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(`school_name_${curId}`, schoolName);
-      localStorage.setItem(`school_email_${curId}`, schoolEmail);
-      localStorage.setItem(`school_motto_${curId}`, schoolMotto);
-      localStorage.setItem(`school_slogan_${curId}`, schoolSlogan);
-      localStorage.setItem(`school_ht_name_${curId}`, headTeacherName);
-      localStorage.setItem(`school_dos_name_${curId}`, dosName);
-      if (headTeacherSignatureBase64)
-        localStorage.setItem(`school_ht_signature_base64_${curId}`, headTeacherSignatureBase64);
-      localStorage.setItem(`school_ht_signature_name_${curId}`, headTeacherSignatureName);
-      if (dosSignatureBase64)
-        localStorage.setItem(`school_dos_signature_base64_${curId}`, dosSignatureBase64);
-      localStorage.setItem(`school_dos_signature_name_${curId}`, dosSignatureName);
-      localStorage.setItem(`school_phone1_${curId}`, phone1);
-      localStorage.setItem(`school_phone2_${curId}`, phone2);
-      localStorage.setItem(
+
+    let localWriteFailed = false;
+    const writes: [string, string][] = [
+      [`school_name_${curId}`, schoolName],
+      [`school_email_${curId}`, schoolEmail],
+      [`school_motto_${curId}`, schoolMotto],
+      [`school_slogan_${curId}`, schoolSlogan],
+      [`school_ht_name_${curId}`, headTeacherName],
+      [`school_dos_name_${curId}`, dosName],
+      [`school_ht_signature_name_${curId}`, headTeacherSignatureName],
+      [`school_dos_signature_name_${curId}`, dosSignatureName],
+      [`school_phone1_${curId}`, phone1],
+      [`school_phone2_${curId}`, phone2],
+      [
         `school_academic_years_list_${curId}`,
-        JSON.stringify(academicYearsList.filter((y) => y !== "ADD_NEW"))
-      );
-      localStorage.setItem(`school_academic_year_${curId}`, academicYear);
-      localStorage.setItem(`school_active_term_${curId}`, activeTerm);
-      localStorage.setItem(`school_loc1_${curId}`, loc1);
-      localStorage.setItem(`school_loc2_${curId}`, loc2);
-      localStorage.setItem(`school_loc3_${curId}`, loc3);
-      localStorage.setItem(`school_loc4_${curId}`, loc4);
-      localStorage.setItem(`school_system_theme_${curId}`, systemTheme);
-      localStorage.setItem(`school_global_view_mode_${curId}`, globalViewMode);
-      if (logoBase64) localStorage.setItem(`school_logo_base64_${curId}`, logoBase64);
-      localStorage.setItem(`school_logo_name_${curId}`, logoName);
-      if (stampBase64) localStorage.setItem(`school_stamp_base64_${curId}`, stampBase64);
-      localStorage.setItem(`school_stamp_name_${curId}`, stampName);
-      localStorage.setItem(
+        JSON.stringify(academicYearsList.filter((y) => y !== "ADD_NEW")),
+      ],
+      [`school_academic_year_${curId}`, academicYear],
+      [`school_active_term_${curId}`, activeTerm],
+      [`school_loc1_${curId}`, loc1],
+      [`school_loc2_${curId}`, loc2],
+      [`school_loc3_${curId}`, loc3],
+      [`school_loc4_${curId}`, loc4],
+      [`school_system_theme_${curId}`, systemTheme],
+      [`school_global_view_mode_${curId}`, globalViewMode],
+      [`school_logo_name_${curId}`, logoName],
+      [`school_stamp_name_${curId}`, stampName],
+      [
         `school_level_assessment_labels_${curId}`,
-        JSON.stringify(cleanedLevelLabels)
-      );
-      localStorage.setItem(
+        JSON.stringify(cleanedLevelLabels),
+      ],
+      [
         `school_assessment_labels_${curId}`,
-        JSON.stringify(cleanedLevelLabels.primary || DEFAULT_ASSESSMENT_LABELS)
-      );
-      localStorage.setItem(`school_levels_v2_${curId}`, JSON.stringify(levels));
-      localStorage.setItem(`school_deleted_classes_${curId}`, JSON.stringify(deletedClasses));
-      localStorage.setItem(`school_classes_${curId}`, JSON.stringify(sortedClasses));
-      localStorage.setItem(`school_subjects_${curId}`, JSON.stringify(cleanedSubjects));
-      purgeDeletedClassesAcrossSystem(curId, deletedSet);
-      window.dispatchEvent(new Event("schoolSettingsUpdated"));
+        JSON.stringify(cleanedLevelLabels.primary || DEFAULT_ASSESSMENT_LABELS),
+      ],
+      [`school_levels_v2_${curId}`, JSON.stringify(levels)],
+      [`school_deleted_classes_${curId}`, JSON.stringify(deletedClasses)],
+      [`school_classes_${curId}`, JSON.stringify(sortedClasses)],
+      [`school_subjects_${curId}`, JSON.stringify(cleanedSubjects)],
+    ];
+
+    if (headTeacherSignatureBase64) {
+      writes.push([
+        `school_ht_signature_base64_${curId}`,
+        headTeacherSignatureBase64,
+      ]);
+    }
+    if (dosSignatureBase64) {
+      writes.push([
+        `school_dos_signature_base64_${curId}`,
+        dosSignatureBase64,
+      ]);
+    }
+    if (logoBase64) {
+      writes.push([`school_logo_base64_${curId}`, logoBase64]);
+    }
+    if (stampBase64) {
+      writes.push([`school_stamp_base64_${curId}`, stampBase64]);
     }
 
+    for (const [k, v] of writes) {
+      if (!safeSetLocalStorage(k, v)) {
+        localWriteFailed = true;
+      }
+    }
+
+    purgeDeletedClassesAcrossSystem(curId, deletedSet);
+    window.dispatchEvent(new Event("schoolSettingsUpdated"));
+
+    let firestoreSynced = false;
     try {
-      await syncSettingsToFirestore(curId, {
-        levelAssessmentLabels: cleanedLevelLabels,
-      });
       const batch = writeBatch(db);
+      batch.set(
+        doc(db, "schools", curId),
+        buildSettingsPayload(curId, {
+          levelAssessmentLabels: cleanedLevelLabels,
+        }),
+        { merge: true }
+      );
       for (const cls of sortedClasses) {
-        batch.set(doc(db, "schools", curId, "classes", cls.id), cls, { merge: true });
+        batch.set(doc(db, "schools", curId, "classes", cls.id), cls, {
+          merge: true,
+        });
       }
       for (const sub of cleanedSubjects) {
-        batch.set(doc(db, "schools", curId, "subjects", sub.id), sub, { merge: true });
+        batch.set(doc(db, "schools", curId, "subjects", sub.id), sub, {
+          merge: true,
+        });
       }
       await batch.commit();
-    } catch {}
+      firestoreSynced = true;
+    } catch {
+      firestoreSynced = false;
+    }
 
-    setSuccessMessage("Saved all configurations.");
-    setTimeout(() => setSuccessMessage(""), 3500);
+    setIsSavingAll(false);
+
+    if (firestoreSynced && !localWriteFailed) {
+      setSuccessMessage("Saved all configurations.");
+    } else if (firestoreSynced && localWriteFailed) {
+      setSuccessMessage("Synced to cloud (some large images skipped locally).");
+    } else {
+      setErrorMessage(
+        "Saved locally, but cloud sync failed. Check connection or Firestore rules."
+      );
+    }
+
+    setTimeout(() => {
+      setSuccessMessage("");
+      setErrorMessage("");
+    }, 4500);
   };
+
   const activeLevelObj =
-    enabledLevelsList.find((l) => l.key === selectedLevelTab) || enabledLevelsList[0];
+    enabledLevelsList.find((l) => l.key === selectedLevelTab) ||
+    enabledLevelsList[0];
   const isDark = systemTheme === "dark";
   const fieldClass = `w-full px-3 py-2 rounded-xl text-sm font-semibold border transition ${
     isDark
       ? "bg-slate-950/90 border-slate-700 text-white focus:border-amber-400"
       : "bg-white/95 border-slate-300 text-slate-900 focus:border-blue-600"
   }`;
+
   return (
     <div
       className={`space-y-4 pb-8 text-sm transition-colors duration-200 ${
@@ -1307,7 +1664,11 @@ export default function SchoolSettingsRoom() {
               <span>Remove Subject</span>
             </div>
             <p className="text-xs font-semibold text-slate-800">
-              Delete <span className="underline text-rose-700">{deletingSubject.name}</span> from{" "}
+              Delete{" "}
+              <span className="underline text-rose-700">
+                {deletingSubject.name}
+              </span>{" "}
+              from{" "}
               <span className="font-mono">{deletingSubject.classStream}</span>?
             </p>
             <div className="flex space-x-2.5">
@@ -1329,6 +1690,7 @@ export default function SchoolSettingsRoom() {
           </div>
         </div>
       )}
+
       {/* HEADER BANNER */}
       <div className="bg-gradient-to-r from-indigo-950 via-blue-900 to-teal-900 text-white px-4 py-3.5 rounded-2xl border-2 border-indigo-400/70 shadow-sm flex flex-wrap justify-between items-center gap-3">
         <div className="flex items-center gap-3">
@@ -1344,21 +1706,28 @@ export default function SchoolSettingsRoom() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
           {successMessage && (
             <span className="px-3 py-1.5 bg-emerald-100 border border-emerald-500 text-emerald-950 text-xs rounded-xl font-black">
               ✓ {successMessage}
             </span>
           )}
+          {errorMessage && (
+            <span className="px-3 py-1.5 bg-rose-100 border border-rose-500 text-rose-950 text-xs rounded-xl font-black">
+              ! {errorMessage}
+            </span>
+          )}
           <button
             type="button"
+            disabled={isSavingAll}
             onClick={handleSaveAll}
-            className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-xl shadow-sm border border-amber-200 transition cursor-pointer"
+            className="px-4 py-2 bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-black text-xs rounded-xl shadow-sm border border-amber-200 transition cursor-pointer"
           >
-            💾 Save All
+            {isSavingAll ? "⏳ Saving..." : "💾 Save All"}
           </button>
         </div>
       </div>
+
       {/* COLORED TWO-PART SWITCHER */}
       <div className="grid grid-cols-2 gap-3">
         <button
@@ -1404,6 +1773,7 @@ export default function SchoolSettingsRoom() {
           </div>
         </button>
       </div>
+
       <form onSubmit={handleSaveAll} className="space-y-4">
         {/* ==================== PART 1: GENERAL SETTING ==================== */}
         {activePart === "general" && (
@@ -1435,7 +1805,11 @@ export default function SchoolSettingsRoom() {
                   </label>
                   <select
                     value={systemTheme}
-                    onChange={(e) => setSystemTheme(e.target.value as any)}
+                    onChange={(e) =>
+                      setSystemTheme(
+                        e.target.value as "light" | "dark" | "system"
+                      )
+                    }
                     className={fieldClass}
                   >
                     <option value="light">☀️ Light Mode</option>
@@ -1449,7 +1823,11 @@ export default function SchoolSettingsRoom() {
                   </label>
                   <select
                     value={globalViewMode}
-                    onChange={(e) => setGlobalViewMode(e.target.value as any)}
+                    onChange={(e) =>
+                      setGlobalViewMode(
+                        e.target.value as "small" | "medium" | "large"
+                      )
+                    }
                     className={fieldClass}
                   >
                     <option value="small">Compact (Small)</option>
@@ -1496,6 +1874,7 @@ export default function SchoolSettingsRoom() {
                 </div>
               </div>
             </div>
+
             {/* GROUP 2: ACTIVE LEVELS, LANGUAGES & MIDTERMS */}
             <div
               className={`rounded-2xl border-2 overflow-hidden shadow-sm ${
@@ -1584,10 +1963,16 @@ export default function SchoolSettingsRoom() {
                           <select
                             value={cfg.midtermsCount}
                             disabled={!cfg.enabled}
-                            onChange={(e: any) =>
+                            onChange={(e) =>
                               setLevels({
                                 ...levels,
-                                [lvl.key]: { ...cfg, midtermsCount: e.target.value },
+                                [lvl.key]: {
+                                  ...cfg,
+                                  midtermsCount: e.target.value as
+                                    | "1"
+                                    | "2"
+                                    | "3",
+                                },
                               })
                             }
                             className={`w-full px-2 py-1.5 rounded-lg text-xs font-bold disabled:opacity-45 border ${fieldClass}`}
@@ -1603,6 +1988,7 @@ export default function SchoolSettingsRoom() {
                 })}
               </div>
             </div>
+
             {/* GROUP 3: SCHOOL IDENTITY, LEADERSHIP & SIGNATURES */}
             <div
               className={`rounded-2xl border-2 overflow-hidden shadow-sm ${
@@ -1722,12 +2108,14 @@ export default function SchoolSettingsRoom() {
                     />
                   </div>
                 </div>
+
                 {/* Logo, Stamp & Optional Signatures */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-emerald-200 dark:border-emerald-900/60">
-                  {/* Logo */}
                   <div
                     className={`p-2.5 rounded-xl border flex items-center gap-2.5 ${
-                      isDark ? "bg-slate-950/80 border-slate-700" : "bg-white border-emerald-200"
+                      isDark
+                        ? "bg-slate-950/80 border-slate-700"
+                        : "bg-white border-emerald-200"
                     }`}
                   >
                     {logoBase64 ? (
@@ -1746,7 +2134,9 @@ export default function SchoolSettingsRoom() {
                         School Logo
                       </div>
                       <div className="flex items-center justify-between gap-1.5 mt-1">
-                        <span className="text-xs truncate opacity-75">{logoName}</span>
+                        <span className="text-xs truncate opacity-75">
+                          {logoName}
+                        </span>
                         <label className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg cursor-pointer shrink-0">
                           Upload
                           <input
@@ -1768,10 +2158,12 @@ export default function SchoolSettingsRoom() {
                       </div>
                     </div>
                   </div>
-                  {/* Stamp */}
+
                   <div
                     className={`p-2.5 rounded-xl border flex items-center gap-2.5 ${
-                      isDark ? "bg-slate-950/80 border-slate-700" : "bg-white border-emerald-200"
+                      isDark
+                        ? "bg-slate-950/80 border-slate-700"
+                        : "bg-white border-emerald-200"
                     }`}
                   >
                     {stampBase64 ? (
@@ -1790,7 +2182,9 @@ export default function SchoolSettingsRoom() {
                         Official Stamp
                       </div>
                       <div className="flex items-center justify-between gap-1.5 mt-1">
-                        <span className="text-xs truncate opacity-75">{stampName}</span>
+                        <span className="text-xs truncate opacity-75">
+                          {stampName}
+                        </span>
                         <label className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg cursor-pointer shrink-0">
                           Upload
                           <input
@@ -1812,10 +2206,12 @@ export default function SchoolSettingsRoom() {
                       </div>
                     </div>
                   </div>
-                  {/* Optional Head Teacher Signature */}
+
                   <div
                     className={`p-2.5 rounded-xl border flex items-center gap-2.5 ${
-                      isDark ? "bg-slate-950/80 border-slate-700" : "bg-white border-emerald-200"
+                      isDark
+                        ? "bg-slate-950/80 border-slate-700"
+                        : "bg-white border-emerald-200"
                     }`}
                   >
                     {headTeacherSignatureBase64 ? (
@@ -1842,9 +2238,10 @@ export default function SchoolSettingsRoom() {
                               localStorage.removeItem(
                                 `school_ht_signature_base64_${schoolIdRef.current}`
                               );
-                              syncSettingsToFirestore(schoolIdRef.current, {
-                                headTeacherSignatureBase64: "",
-                              });
+                              void syncSettingsToFirestore(
+                                schoolIdRef.current,
+                                { headTeacherSignatureBase64: "" }
+                              );
                             }}
                             className="text-[10px] text-rose-600 font-bold cursor-pointer"
                           >
@@ -1877,10 +2274,12 @@ export default function SchoolSettingsRoom() {
                       </div>
                     </div>
                   </div>
-                  {/* Optional DOS Signature */}
+
                   <div
                     className={`p-2.5 rounded-xl border flex items-center gap-2.5 ${
-                      isDark ? "bg-slate-950/80 border-slate-700" : "bg-white border-emerald-200"
+                      isDark
+                        ? "bg-slate-950/80 border-slate-700"
+                        : "bg-white border-emerald-200"
                     }`}
                   >
                     {dosSignatureBase64 ? (
@@ -1907,9 +2306,10 @@ export default function SchoolSettingsRoom() {
                               localStorage.removeItem(
                                 `school_dos_signature_base64_${schoolIdRef.current}`
                               );
-                              syncSettingsToFirestore(schoolIdRef.current, {
-                                dosSignatureBase64: "",
-                              });
+                              void syncSettingsToFirestore(
+                                schoolIdRef.current,
+                                { dosSignatureBase64: "" }
+                              );
                             }}
                             className="text-[10px] text-rose-600 font-bold cursor-pointer"
                           >
@@ -1945,6 +2345,7 @@ export default function SchoolSettingsRoom() {
                 </div>
               </div>
             </div>
+
             {/* GROUP 4: LOCATION HIERARCHY */}
             <div
               className={`rounded-2xl border-2 overflow-hidden shadow-sm ${
@@ -2018,10 +2419,10 @@ export default function SchoolSettingsRoom() {
             </div>
           </div>
         )}
+
         {/* ==================== PART 2: LEVEL SETTING ==================== */}
         {activePart === "level" && (
           <div className="space-y-4">
-            {/* LEVEL SELECTOR BAR */}
             <div
               className={`rounded-2xl border-2 overflow-hidden shadow-sm ${
                 isDark
@@ -2062,6 +2463,7 @@ export default function SchoolSettingsRoom() {
                   })}
                 </div>
               </div>
+
               {!activeLevelObj ? (
                 <div className="p-4 text-xs font-bold">
                   Enable a level in General Setting first.
@@ -2069,8 +2471,12 @@ export default function SchoolSettingsRoom() {
               ) : (
                 (() => {
                   const lvl = activeLevelObj;
-                  const levelLabels = levelAssessmentLabels[lvl.key] || DEFAULT_ASSESSMENT_LABELS;
-                  const classesInLevel = classStreams.filter((c) => c.level === lvl.key);
+                  const levelLabels =
+                    levelAssessmentLabels[lvl.key] ||
+                    DEFAULT_ASSESSMENT_LABELS;
+                  const classesInLevel = classStreams.filter(
+                    (c) => c.level === lvl.key
+                  );
                   let currentViewStream = selectedViewStreams[lvl.key];
                   if (
                     !classesInLevel.some((c) => c.name === currentViewStream) &&
@@ -2079,7 +2485,8 @@ export default function SchoolSettingsRoom() {
                     currentViewStream = classesInLevel[0].name;
                   }
                   const levelSubjects = subjects.filter(
-                    (s) => s.level === lvl.key && s.classStream === currentViewStream
+                    (s) =>
+                      s.level === lvl.key && s.classStream === currentViewStream
                   );
                   const draft = levelSubjectDrafts[lvl.key];
                   return (
@@ -2126,7 +2533,11 @@ export default function SchoolSettingsRoom() {
                               type="text"
                               value={levelLabels.testsLabel}
                               onChange={(e) =>
-                                handleUpdateLevelLabel(lvl.key, "testsLabel", e.target.value)
+                                handleUpdateLevelLabel(
+                                  lvl.key,
+                                  "testsLabel",
+                                  e.target.value
+                                )
                               }
                               className={fieldClass}
                             />
@@ -2145,7 +2556,11 @@ export default function SchoolSettingsRoom() {
                               type="text"
                               value={levelLabels.midtermsLabel}
                               onChange={(e) =>
-                                handleUpdateLevelLabel(lvl.key, "midtermsLabel", e.target.value)
+                                handleUpdateLevelLabel(
+                                  lvl.key,
+                                  "midtermsLabel",
+                                  e.target.value
+                                )
                               }
                               className={fieldClass}
                             />
@@ -2164,13 +2579,18 @@ export default function SchoolSettingsRoom() {
                               type="text"
                               value={levelLabels.examsLabel}
                               onChange={(e) =>
-                                handleUpdateLevelLabel(lvl.key, "examsLabel", e.target.value)
+                                handleUpdateLevelLabel(
+                                  lvl.key,
+                                  "examsLabel",
+                                  e.target.value
+                                )
                               }
                               className={fieldClass}
                             />
                           </div>
                         </div>
                       </div>
+
                       {/* SUB-BOX 1: CLASSES */}
                       <div
                         className={`rounded-xl border-2 overflow-hidden ${
@@ -2193,12 +2613,15 @@ export default function SchoolSettingsRoom() {
                               {lvl.title} ({classesInLevel.length})
                             </span>
                             <span className="text-xs opacity-80">
-                              {levels[lvl.key].language} • {levels[lvl.key].midtermsCount} Midterm(s)
+                              {levels[lvl.key].language} •{" "}
+                              {levels[lvl.key].midtermsCount} Midterm(s)
                             </span>
                           </div>
                           <button
                             type="button"
-                            onClick={() => handleIntelligentSortLevelClasses(lvl.key)}
+                            onClick={() =>
+                              handleIntelligentSortLevelClasses(lvl.key)
+                            }
                             className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg cursor-pointer"
                           >
                             ↕️ Smart Order
@@ -2211,7 +2634,10 @@ export default function SchoolSettingsRoom() {
                               placeholder="Class name..."
                               value={newClassInputs[lvl.key]}
                               onChange={(e) =>
-                                setNewClassInputs({ ...newClassInputs, [lvl.key]: e.target.value })
+                                setNewClassInputs({
+                                  ...newClassInputs,
+                                  [lvl.key]: e.target.value,
+                                })
                               }
                               className={`flex-1 ${fieldClass}`}
                             />
@@ -2226,9 +2652,12 @@ export default function SchoolSettingsRoom() {
                           <div className="flex flex-wrap gap-2">
                             {classesInLevel.map((cls, clsIdx) => {
                               const classSubCount = subjects.filter(
-                                (s) => s.level === lvl.key && s.classStream === cls.name
+                                (s) =>
+                                  s.level === lvl.key &&
+                                  s.classStream === cls.name
                               ).length;
-                              const isEditingThisClass = editingClassId === cls.id;
+                              const isEditingThisClass =
+                                editingClassId === cls.id;
                               return (
                                 <span
                                   key={cls.id}
@@ -2243,13 +2672,17 @@ export default function SchoolSettingsRoom() {
                                       <input
                                         type="text"
                                         value={editClassName}
-                                        onChange={(e) => setEditClassName(e.target.value)}
+                                        onChange={(e) =>
+                                          setEditClassName(e.target.value)
+                                        }
                                         className="px-2 py-0.5 bg-white border border-indigo-500 rounded text-xs text-slate-900 w-24"
                                         autoFocus
                                       />
                                       <button
                                         type="button"
-                                        onClick={() => handleSaveClassEdit(cls.id, lvl.key)}
+                                        onClick={() =>
+                                          handleSaveClassEdit(cls.id, lvl.key)
+                                        }
                                         className="px-2 py-0.5 bg-emerald-600 text-white rounded text-xs font-bold cursor-pointer"
                                       >
                                         Save
@@ -2271,7 +2704,13 @@ export default function SchoolSettingsRoom() {
                                       <button
                                         type="button"
                                         disabled={clsIdx === 0}
-                                        onClick={() => handleMoveClassInLevel(lvl.key, cls.id, "up")}
+                                        onClick={() =>
+                                          handleMoveClassInLevel(
+                                            lvl.key,
+                                            cls.id,
+                                            "up"
+                                          )
+                                        }
                                         className="text-xs font-bold disabled:opacity-25 cursor-pointer"
                                         title="Move Left"
                                       >
@@ -2279,9 +2718,15 @@ export default function SchoolSettingsRoom() {
                                       </button>
                                       <button
                                         type="button"
-                                        disabled={clsIdx === classesInLevel.length - 1}
+                                        disabled={
+                                          clsIdx === classesInLevel.length - 1
+                                        }
                                         onClick={() =>
-                                          handleMoveClassInLevel(lvl.key, cls.id, "down")
+                                          handleMoveClassInLevel(
+                                            lvl.key,
+                                            cls.id,
+                                            "down"
+                                          )
                                         }
                                         className="text-xs font-bold disabled:opacity-25 cursor-pointer"
                                         title="Move Right"
@@ -2301,7 +2746,9 @@ export default function SchoolSettingsRoom() {
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => handleRemoveClassStream(cls.id)}
+                                        onClick={() =>
+                                          handleRemoveClassStream(cls.id)
+                                        }
                                         className="text-rose-600 hover:text-rose-800 font-black text-sm leading-none cursor-pointer"
                                         title="Delete"
                                       >
@@ -2315,6 +2762,7 @@ export default function SchoolSettingsRoom() {
                           </div>
                         </div>
                       </div>
+
                       {/* SUB-BOX 2: SUBJECTS & MAX MARKS */}
                       <div
                         className={`rounded-xl border-2 overflow-hidden ${
@@ -2331,7 +2779,8 @@ export default function SchoolSettingsRoom() {
                           }`}
                         >
                           <span className="text-xs font-black uppercase text-teal-950 dark:text-teal-200">
-                            📚 Subjects — {currentViewStream || "None"} ({levelSubjects.length})
+                            📚 Subjects — {currentViewStream || "None"} (
+                            {levelSubjects.length})
                           </span>
                           {classesInLevel.length > 1 && (
                             <div className="flex items-center gap-2">
@@ -2341,7 +2790,9 @@ export default function SchoolSettingsRoom() {
                               >
                                 {classesInLevel.map((c) => {
                                   const cCount = subjects.filter(
-                                    (s) => s.level === lvl.key && s.classStream === c.name
+                                    (s) =>
+                                      s.level === lvl.key &&
+                                      s.classStream === c.name
                                   ).length;
                                   return (
                                     <option key={c.id} value={c.name}>
@@ -2355,9 +2806,12 @@ export default function SchoolSettingsRoom() {
                                 onClick={() => {
                                   const selectEl = document.getElementById(
                                     `copySource_${lvl.key}`
-                                  ) as HTMLSelectElement;
+                                  ) as HTMLSelectElement | null;
                                   if (selectEl)
-                                    handleCopySubjectsToLevelClasses(lvl.key, selectEl.value);
+                                    handleCopySubjectsToLevelClasses(
+                                      lvl.key,
+                                      selectEl.value
+                                    );
                                 }}
                                 className="px-2.5 py-1 bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs rounded-lg cursor-pointer"
                               >
@@ -2367,7 +2821,6 @@ export default function SchoolSettingsRoom() {
                           )}
                         </div>
                         <div className="p-3 space-y-3">
-                          {/* Add Subject Row */}
                           <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
                             <div>
                               <label className="block text-[10px] font-bold uppercase mb-1 opacity-75">
@@ -2378,7 +2831,10 @@ export default function SchoolSettingsRoom() {
                                 onChange={(e) =>
                                   setLevelSubjectDrafts({
                                     ...levelSubjectDrafts,
-                                    [lvl.key]: { ...draft, classStream: e.target.value },
+                                    [lvl.key]: {
+                                      ...draft,
+                                      classStream: e.target.value,
+                                    },
                                   })
                                 }
                                 className={fieldClass}
@@ -2405,7 +2861,10 @@ export default function SchoolSettingsRoom() {
                                 onChange={(e) =>
                                   setLevelSubjectDrafts({
                                     ...levelSubjectDrafts,
-                                    [lvl.key]: { ...draft, name: e.target.value },
+                                    [lvl.key]: {
+                                      ...draft,
+                                      name: e.target.value,
+                                    },
                                   })
                                 }
                                 className={fieldClass}
@@ -2423,7 +2882,10 @@ export default function SchoolSettingsRoom() {
                                 onChange={(e) =>
                                   setLevelSubjectDrafts({
                                     ...levelSubjectDrafts,
-                                    [lvl.key]: { ...draft, testsMax: e.target.value },
+                                    [lvl.key]: {
+                                      ...draft,
+                                      testsMax: e.target.value,
+                                    },
                                   })
                                 }
                                 className={fieldClass}
@@ -2441,7 +2903,10 @@ export default function SchoolSettingsRoom() {
                                 onChange={(e) =>
                                   setLevelSubjectDrafts({
                                     ...levelSubjectDrafts,
-                                    [lvl.key]: { ...draft, midtermsMax: e.target.value },
+                                    [lvl.key]: {
+                                      ...draft,
+                                      midtermsMax: e.target.value,
+                                    },
                                   })
                                 }
                                 className={fieldClass}
@@ -2460,7 +2925,10 @@ export default function SchoolSettingsRoom() {
                                   onChange={(e) =>
                                     setLevelSubjectDrafts({
                                       ...levelSubjectDrafts,
-                                      [lvl.key]: { ...draft, examsMax: e.target.value },
+                                      [lvl.key]: {
+                                        ...draft,
+                                        examsMax: e.target.value,
+                                      },
                                     })
                                   }
                                   className={fieldClass}
@@ -2475,12 +2943,14 @@ export default function SchoolSettingsRoom() {
                               </button>
                             </div>
                           </div>
-                          {/* Class Stream Filter Pills */}
+
                           <div className="flex flex-wrap items-center gap-2">
                             {classesInLevel.map((cls) => {
                               const isSelected = currentViewStream === cls.name;
                               const count = subjects.filter(
-                                (s) => s.level === lvl.key && s.classStream === cls.name
+                                (s) =>
+                                  s.level === lvl.key &&
+                                  s.classStream === cls.name
                               ).length;
                               return (
                                 <button
@@ -2514,7 +2984,7 @@ export default function SchoolSettingsRoom() {
                               );
                             })}
                           </div>
-                          {/* Subjects Table (without repeated Class column) */}
+
                           <div className="rounded-xl border overflow-x-auto border-teal-200 dark:border-slate-700">
                             <table className="w-full text-left border-collapse text-xs">
                               <thead className="bg-gradient-to-r from-indigo-950 via-blue-950 to-teal-950 text-white text-[11px] uppercase font-bold">
@@ -2529,7 +2999,9 @@ export default function SchoolSettingsRoom() {
                                   <th className="px-3 py-2 font-mono">
                                     {levelLabels.examsLabel}
                                   </th>
-                                  <th className="px-3 py-2 text-right">Actions</th>
+                                  <th className="px-3 py-2 text-right">
+                                    Actions
+                                  </th>
                                 </tr>
                               </thead>
                               <tbody
@@ -2541,7 +3013,10 @@ export default function SchoolSettingsRoom() {
                               >
                                 {levelSubjects.length === 0 ? (
                                   <tr>
-                                    <td colSpan={5} className="px-3 py-4 text-center opacity-60">
+                                    <td
+                                      colSpan={5}
+                                      className="px-3 py-4 text-center opacity-60"
+                                    >
                                       No subjects yet.
                                     </td>
                                   </tr>
@@ -2573,7 +3048,9 @@ export default function SchoolSettingsRoom() {
                                                 onChange={(e) =>
                                                   setEditForm({
                                                     ...editForm,
-                                                    testsMax: Number(e.target.value),
+                                                    testsMax: Number(
+                                                      e.target.value
+                                                    ),
                                                   })
                                                 }
                                                 className="w-16 px-2 py-1 bg-white border border-teal-400 rounded text-xs font-mono text-slate-900"
@@ -2587,7 +3064,9 @@ export default function SchoolSettingsRoom() {
                                                 onChange={(e) =>
                                                   setEditForm({
                                                     ...editForm,
-                                                    midtermsMax: Number(e.target.value),
+                                                    midtermsMax: Number(
+                                                      e.target.value
+                                                    ),
                                                   })
                                                 }
                                                 className="w-16 px-2 py-1 bg-white border border-teal-400 rounded text-xs font-mono text-slate-900"
@@ -2601,7 +3080,9 @@ export default function SchoolSettingsRoom() {
                                                 onChange={(e) =>
                                                   setEditForm({
                                                     ...editForm,
-                                                    examsMax: Number(e.target.value),
+                                                    examsMax: Number(
+                                                      e.target.value
+                                                    ),
                                                   })
                                                 }
                                                 className="w-16 px-2 py-1 bg-white border border-teal-400 rounded text-xs font-mono text-slate-900"
@@ -2617,7 +3098,9 @@ export default function SchoolSettingsRoom() {
                                               </button>
                                               <button
                                                 type="button"
-                                                onClick={() => setEditingSubjectId(null)}
+                                                onClick={() =>
+                                                  setEditingSubjectId(null)
+                                                }
                                                 className="px-2 py-1 bg-slate-200 text-slate-800 rounded-lg text-xs cursor-pointer"
                                               >
                                                 ✕
@@ -2626,10 +3109,18 @@ export default function SchoolSettingsRoom() {
                                           </>
                                         ) : (
                                           <>
-                                            <td className="px-3 py-2 font-bold">{s.name}</td>
-                                            <td className="px-3 py-2 font-mono">{s.testsMax}</td>
-                                            <td className="px-3 py-2 font-mono">{s.midtermsMax}</td>
-                                            <td className="px-3 py-2 font-mono">{s.examsMax}</td>
+                                            <td className="px-3 py-2 font-bold">
+                                              {s.name}
+                                            </td>
+                                            <td className="px-3 py-2 font-mono">
+                                              {s.testsMax}
+                                            </td>
+                                            <td className="px-3 py-2 font-mono">
+                                              {s.midtermsMax}
+                                            </td>
+                                            <td className="px-3 py-2 font-mono">
+                                              {s.examsMax}
+                                            </td>
                                             <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
                                               <button
                                                 type="button"
@@ -2640,7 +3131,9 @@ export default function SchoolSettingsRoom() {
                                               </button>
                                               <button
                                                 type="button"
-                                                onClick={() => setDeletingSubject(s)}
+                                                onClick={() =>
+                                                  setDeletingSubject(s)
+                                                }
                                                 className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-900 border border-rose-300 rounded-lg text-xs font-bold cursor-pointer"
                                               >
                                                 Remove

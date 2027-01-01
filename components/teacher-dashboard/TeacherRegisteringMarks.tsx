@@ -1,5 +1,7 @@
 "use client";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { doc, getDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase";
 import {
   CellScore,
   ClassStream,
@@ -43,7 +45,30 @@ interface TeacherAllocationRecord {
   subjectName?: string;
 }
 
-type PendingAction =
+interface AssessmentLabelPair {
+  testsLabel: string;
+  midtermsLabel: string;
+  examsLabel: string;
+}
+
+interface MarkEditRequest {
+  id: string;
+  schoolId: string;
+  teacherId: string;
+  teacherName: string;
+  term: string;
+  academicYear: string;
+  classStream?: string;
+  subjectId?: string;
+  subjectName?: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  requestedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+}
+
+type PendingColumnAction =
   | { type: "copy"; col: DynamicColumnDef }
   | { type: "cut"; col: DynamicColumnDef }
   | { type: "clear"; col: DynamicColumnDef }
@@ -52,13 +77,21 @@ type PendingAction =
 interface MarksSnapshot {
   gridScores: Record<string, Record<string, CellScore>>;
   inputDrafts: Record<string, string>;
+  savedAt?: string;
 }
+
+const DEFAULT_LEVEL_LABELS: Record<LevelKey, AssessmentLabelPair> = {
+  nursery: { testsLabel: "Tests", midtermsLabel: "Midterms", examsLabel: "Exams" },
+  primary: { testsLabel: "Tests", midtermsLabel: "Midterms", examsLabel: "Exams" },
+  oLevel: { testsLabel: "Tests", midtermsLabel: "Midterms", examsLabel: "Exams" },
+  aLevel: { testsLabel: "Tests", midtermsLabel: "Midterms", examsLabel: "Exams" },
+};
 
 const MARKS_COPY: Record<
   PortalLanguage,
   {
     dismiss: string;
-    confirmBtn: string;
+    okBtn: string;
     cancelBtn: string;
     headingPrefix: string;
     subtitlePrefix: string;
@@ -66,19 +99,29 @@ const MARKS_COPY: Record<
     subtitleSuffix: string;
     selectClassSubjectLabel: string;
     noAssignedClassSubject: string;
-    completionRateSuffix: string;
-    examCompletionRate: string;
     studentsCountLabel: string;
     saveDraftBtn: string;
-    retrieveRecentBtn: string;
     draftSavedOk: string;
-    recentMarksRetrievedOk: string;
-    noRecentMarksErr: string;
     unsavedDraftBadge: string;
-    blockMarksBtn: string;
-    unblockMarksBtn: string;
-    marksBlockedErr: string;
-    marksBlockedBanner: string;
+    recoveredDraftBadge: string;
+    sendMarksBtn: string;
+    sentBadge: string;
+    sendMarksConfirmTitle: string;
+    sendMarksConfirmBody: string;
+    sendBlockedMissingErr: string;
+    columnSentOk: string;
+    columnBlockedErr: string;
+    missingBtnLabel: string;
+    missingNoneLabel: string;
+    missingListTitle: string;
+    requestEditBtn: string;
+    requestEditModalTitle: string;
+    requestEditModalBody: string;
+    requestEditPlaceholder: string;
+    submitRequestBtn: string;
+    requestSentOk: string;
+    requestReasonRequiredErr: string;
+    requestPendingBadge: string;
     gridHelpBeforeEnter: string;
     gridHelpAfterEnter: string;
     gridHelpZeroRule: string;
@@ -116,38 +159,47 @@ const MARKS_COPY: Record<
     okPastedSkippedSuffix: string;
     okPastedCleanSuffix: string;
     okClearedPrefix: string;
-    testLabel: string;
-    midtermLabel: string;
-    examLabel: string;
     defaultSubjectPrefix: string;
     defaultLearnerPrefix: string;
   }
 > = {
   en: {
     dismiss: "Dismiss",
-    confirmBtn: "Confirm",
+    okBtn: "OK",
     cancelBtn: "Cancel",
     headingPrefix: "1. Registering Marks",
     subtitlePrefix: "Only levels, classes, and subjects assigned to you in",
     subtitleMiddle: "appear here (",
     subtitleSuffix: "configured for",
     selectClassSubjectLabel: "Assigned Class & Subject",
-    noAssignedClassSubject:
-      "No assigned class and subject combinations found in",
-    completionRateSuffix: "",
-    examCompletionRate: "Exam",
+    noAssignedClassSubject: "No assigned class and subject combinations found in",
     studentsCountLabel: "students",
     saveDraftBtn: "Save Draft",
-    retrieveRecentBtn: "Retrieve Recent Marks",
-    draftSavedOk: "Draft marks saved and synced to report cards.",
-    recentMarksRetrievedOk: "Recent marks retrieved successfully.",
-    noRecentMarksErr: "No recent marks snapshot available to retrieve.",
-    unsavedDraftBadge: "Unsaved draft edits",
-    blockMarksBtn: "Block Marks",
-    unblockMarksBtn: "Unblock Marks",
-    marksBlockedErr:
-      "Marks entry is currently blocked. Click 'Unblock Marks' to edit.",
-    marksBlockedBanner: "Marks are currently blocked for editing.",
+    draftSavedOk: "Draft saved locally (not sent to report cards yet).",
+    unsavedDraftBadge: "Auto-saved local draft",
+    recoveredDraftBadge: "Recovered after close/power loss",
+    sendMarksBtn: "Send Marks",
+    sentBadge: "Sent",
+    sendMarksConfirmTitle: "Confirm Send Marks",
+    sendMarksConfirmBody:
+      "After sending marks for this column, you will not be able to edit them unless the admin approves an edit request for this class and subject.",
+    sendBlockedMissingErr:
+      "Cannot send marks while some students are still missing marks or ABS.",
+    columnSentOk: "Column marks sent and locked for report cards.",
+    columnBlockedErr:
+      "This column is already sent and locked. Use 'Request Edit' for this class and subject to ask admin approval.",
+    missingBtnLabel: "Missing",
+    missingNoneLabel: "Complete (0)",
+    missingListTitle: "Students not yet registered:",
+    requestEditBtn: "Request Edit",
+    requestEditModalTitle: "Request Subject Edit Approval",
+    requestEditModalBody:
+      "This requests edit access for ONLY this class, subject, and term. Once the admin approves, you can edit this subject's sent marks again.",
+    requestEditPlaceholder: "Explain why you need to edit this class & subject's sent marks...",
+    submitRequestBtn: "Send Request",
+    requestSentOk: "Edit request submitted to admin for this class and subject.",
+    requestReasonRequiredErr: "Please enter a short reason before sending your request.",
+    requestPendingBadge: "Edit Requested (Pending Admin)",
     gridHelpBeforeEnter: "Press",
     gridHelpAfterEnter: "to move to the next box. Typed",
     gridHelpZeroRule: "or marks above registered max are blocked; use",
@@ -169,8 +221,7 @@ const MARKS_COPY: Record<
     avgLabel: "Avg:",
     avgOf100Label: "/100:",
     absentCountLabel: "Absent:",
-    errZeroNotAllowed:
-      "0 is not allowed as a typed mark. Use 'ABS' if a learner did not sit.",
+    errZeroNotAllowed: "0 is not allowed as a typed mark. Use 'ABS' if a learner did not sit.",
     errExceedsMaxPrefix: "BLOCKED: Mark (",
     errExceedsMaxMiddle: ") exceeds maximum allowed (",
     errExceedsMaxForPrefix: ") for",
@@ -186,42 +237,49 @@ const MARKS_COPY: Record<
     okPastedSkippedSuffix: "invalid/0/>max values skipped).",
     okPastedCleanSuffix: "marks successfully.",
     okClearedPrefix: "Cleared all marks in",
-    testLabel: "Test",
-    midtermLabel: "Midterm",
-    examLabel: "Exam",
     defaultSubjectPrefix: "Subject",
     defaultLearnerPrefix: "Learner",
   },
   fr: {
     dismiss: "Fermer",
-    confirmBtn: "Confirmer",
+    okBtn: "OK",
     cancelBtn: "Annuler",
     headingPrefix: "1. Saisie des Notes",
-    subtitlePrefix:
-      "Seuls les niveaux, classes et matières qui vous sont assignés à",
+    subtitlePrefix: "Seuls les niveaux, classes et matières qui vous sont assignés à",
     subtitleMiddle: "apparaissent ici (",
     subtitleSuffix: "configuré(s) pour",
     selectClassSubjectLabel: "Classe & Matière Assignée",
-    noAssignedClassSubject:
-      "Aucune combinaison classe et matière assignée trouvée en",
-    completionRateSuffix: "",
-    examCompletionRate: "Examen",
+    noAssignedClassSubject: "Aucune combinaison classe et matière assignée trouvée en",
     studentsCountLabel: "élèves",
     saveDraftBtn: "Enregistrer Brouillon",
-    retrieveRecentBtn: "Récupérer Notes Récentes",
-    draftSavedOk: "Brouillon enregistré et synchronisé avec les bulletins.",
-    recentMarksRetrievedOk: "Notes récentes récupérées avec succès.",
-    noRecentMarksErr: "Aucune sauvegarde récente disponible.",
-    unsavedDraftBadge: "Modifications non enregistrées",
-    blockMarksBtn: "Bloquer Notes",
-    unblockMarksBtn: "Débloquer Notes",
-    marksBlockedErr:
-      "La saisie des notes est bloquée. Cliquez sur 'Débloquer Notes' pour modifier.",
-    marksBlockedBanner: "Les notes sont actuellement bloquées.",
+    draftSavedOk: "Brouillon enregistré localement (non envoyé aux bulletins).",
+    unsavedDraftBadge: "Brouillon auto-sauvegardé",
+    recoveredDraftBadge: "Récupéré après fermeture/coupure",
+    sendMarksBtn: "Envoyer Notes",
+    sentBadge: "Envoyé",
+    sendMarksConfirmTitle: "Confirmer l'envoi des notes",
+    sendMarksConfirmBody:
+      "Après l'envoi des notes de cette colonne, vous ne pourrez plus les modifier sans l'approbation de l'admin pour cette classe et matière.",
+    sendBlockedMissingErr:
+      "Impossible d'envoyer : des élèves n'ont pas encore de note ou ABS.",
+    columnSentOk: "Notes de la colonne envoyées et verrouillées.",
+    columnBlockedErr:
+      "Cette colonne est déjà envoyée. Utilisez 'Demander Modification' pour cette classe et matière.",
+    missingBtnLabel: "Manquantes",
+    missingNoneLabel: "Complet (0)",
+    missingListTitle: "Élèves non encore saisis :",
+    requestEditBtn: "Demander Modification",
+    requestEditModalTitle: "Demande de Modification (Classe & Matière)",
+    requestEditModalBody:
+      "Cette demande concerne UNIQUEMENT cette classe, cette matière et ce trimestre. Après validation de l'admin, vous pourrez modifier.",
+    requestEditPlaceholder: "Expliquez pourquoi vous devez modifier les notes de cette classe et matière...",
+    submitRequestBtn: "Envoyer Demande",
+    requestSentOk: "Demande envoyée à l'admin pour cette classe et matière.",
+    requestReasonRequiredErr: "Veuillez saisir un motif avant d'envoyer la demande.",
+    requestPendingBadge: "Modification Demandée (En attente)",
     gridHelpBeforeEnter: "Appuyez sur",
     gridHelpAfterEnter: "pour passer à la case suivante. La saisie de",
-    gridHelpZeroRule:
-      "ou de notes supérieures au maximum est bloquée ; utilisez",
+    gridHelpZeroRule: "ou de notes supérieures au maximum est bloquée ; utilisez",
     gridHelpAbsRule: "pour les élèves absents (comptés comme 0 sur le bulletin).",
     copyBtn: "Copier",
     cutBtn: "Couper",
@@ -240,8 +298,7 @@ const MARKS_COPY: Record<
     avgLabel: "Moy. :",
     avgOf100Label: "/100 :",
     absentCountLabel: "Absents :",
-    errZeroNotAllowed:
-      "0 n'est pas autorisé comme note saisie. Utilisez 'ABS' si l'élève était absent.",
+    errZeroNotAllowed: "0 n'est pas autorisé comme note saisie. Utilisez 'ABS' si l'élève était absent.",
     errExceedsMaxPrefix: "BLOQUÉ : La note (",
     errExceedsMaxMiddle: ") dépasse le maximum autorisé (",
     errExceedsMaxForPrefix: ") pour",
@@ -257,15 +314,12 @@ const MARKS_COPY: Record<
     okPastedSkippedSuffix: "valeurs invalides/0/>max ignorées).",
     okPastedCleanSuffix: "collées avec succès.",
     okClearedPrefix: "Toutes les notes effacées dans",
-    testLabel: "Interro",
-    midtermLabel: "Mi-trimestre",
-    examLabel: "Examen",
     defaultSubjectPrefix: "Matière",
     defaultLearnerPrefix: "Élève",
   },
   rw: {
     dismiss: "Hisha",
-    confirmBtn: "Emeza",
+    okBtn: "OK",
     cancelBtn: "Hagarika",
     headingPrefix: "1. Kwandika Amanota",
     subtitlePrefix: "Inzego, amashuri n'amasomo wagenwe gusa muri",
@@ -273,24 +327,36 @@ const MARKS_COPY: Record<
     subtitleSuffix: "byagenwe kuri",
     selectClassSubjectLabel: "Ishuri n'Isomo Wagenwe",
     noAssignedClassSubject: "Nta shuri n'isomo wagenwe bibonetse muri",
-    completionRateSuffix: "",
-    examCompletionRate: "Ikizamini",
     studentsCountLabel: "abanyeshuri",
     saveDraftBtn: "Bika Inyandiko",
-    retrieveRecentBtn: "Garura Amanota Ashize",
-    draftSavedOk: "Inyandiko y'amanota yabitswe kandi yoherejwe ku ndangamanota.",
-    recentMarksRetrievedOk: "Amanota ashize yagaruwe neza.",
-    noRecentMarksErr: "Nta manota ashize aboneka yo kugarura.",
-    unsavedDraftBadge: "Hari ibitarabikwa",
-    blockMarksBtn: "Funga Amanota",
-    unblockMarksBtn: "Fungura Amanota",
-    marksBlockedErr:
-      "Kwandika amanota birafunze. Kanda 'Fungura Amanota' kugira ngo uhindure.",
-    marksBlockedBanner: "Amanota arafunze ntashobora guhindurwa.",
+    draftSavedOk: "Inyandiko yabitswe imbere (ntirajya ku ndangamanota).",
+    unsavedDraftBadge: "Inyandiko yibitse",
+    recoveredDraftBadge: "Yagaruwe nyuma yo kuzima",
+    sendMarksBtn: "Ohereza Amanota",
+    sentBadge: "Byoherejwe",
+    sendMarksConfirmTitle: "Emeza Kohereza Amanota",
+    sendMarksConfirmBody:
+      "Nyuma yo kohereza amanota y'iyi nkingi, ntuzongera kuyahindura keretse admin abyemeye kuri iri shuri n'iri somo.",
+    sendBlockedMissingErr:
+      "Ntibishoboka kohereza : hari abanyeshuri batarandikwaho amanota cyangwa ABS.",
+    columnSentOk: "Amanota y'iyi nkingi yoherejwe kandi arafunzwe.",
+    columnBlockedErr:
+      "Iyi nkingi yamaze koherezwa. Koresha 'Saba Guhindura' kuri iri shuri n'iri somo.",
+    missingBtnLabel: "Atarandikwa",
+    missingNoneLabel: "Byuzuye (0)",
+    missingListTitle: "Abanyeshuri batarandikwaho:",
+    requestEditBtn: "Saba Guhindura",
+    requestEditModalTitle: "Gusaba Uruhushya rwo Guhindura (Ishuri & Isomo)",
+    requestEditModalBody:
+      "Ibi bisaba guhindura amanota y'iri shuri, iri somo n'iki gihembwe gusa. Admin nibyemeza uzongera guhindura.",
+    requestEditPlaceholder: "Andika impamvu ushaka guhindura amanota y'iri shuri n'iri somo...",
+    submitRequestBtn: "Ohereza Ubusabe",
+    requestSentOk: "Ubusabe bwoherejwe kuri admin kuri iri shuri n'iri somo.",
+    requestReasonRequiredErr: "Andika impamvu mbere yo kohereza ubusabe.",
+    requestPendingBadge: "Byasabwe (Bitegereje Admin)",
     gridHelpBeforeEnter: "Kanda",
     gridHelpAfterEnter: "kugira ngo ujye mu gasanduku gakurikira. Kwandika",
-    gridHelpZeroRule:
-      "cyangwa amanota arenze ntarengwa birabujijwe; koresha",
+    gridHelpZeroRule: "cyangwa amanota arenze ntarengwa birabujijwe; koresha",
     gridHelpAbsRule: "ku banyeshuri batasibye/batakoze (bibarwa nka 0).",
     copyBtn: "Koporora",
     cutBtn: "Kata",
@@ -309,8 +375,7 @@ const MARKS_COPY: Record<
     avgLabel: "Impuz.:",
     avgOf100Label: "/100:",
     absentCountLabel: "Abasibye:",
-    errZeroNotAllowed:
-      "0 ntishobora kwandikwa nk'inota. Koresha 'ABS' niba umunyeshuri atakoze.",
+    errZeroNotAllowed: "0 ntishobora kwandikwa nk'inota. Koresha 'ABS' niba umunyeshuri atakoze.",
     errExceedsMaxPrefix: "BIRABUJIJWE : Inota (",
     errExceedsMaxMiddle: ") rirenze ntarengwa (",
     errExceedsMaxForPrefix: ") kuri",
@@ -319,49 +384,56 @@ const MARKS_COPY: Record<
     errCopiedMiddle: "yakoporowe uko akurikirana (",
     errCopiedSuffix: "imirongo).",
     errCutPrefix: "Amanota yakuwe muri",
-    errClipboardBlocked:
-      "Uburenganzira bwo gukoporora bwahagaritswe na navigateur.",
+    errClipboardBlocked: "Uburenganzira bwo gukoporora bwahagaritswe na navigateur.",
     errClipboardEmpty: "Nta kintu kiri aho wakoporora.",
     okPastedPrefix: "Amanota ya",
     okPastedSkippedPrefix: "yashyizweho (",
     okPastedSkippedSuffix: "atemewe/0/>ntarengwa yasimbukiwe).",
     okPastedCleanSuffix: "yashyizweho neza.",
     okClearedPrefix: "Amanota yose yahanaguwe muri",
-    testLabel: "Akazami",
-    midtermLabel: "Igihembwe hagati",
-    examLabel: "Ikizamini",
     defaultSubjectPrefix: "Isomo",
     defaultLearnerPrefix: "Umunyeshuri",
   },
   sw: {
     dismiss: "Funga",
-    confirmBtn: "Thibitisha",
+    okBtn: "OK",
     cancelBtn: "Ghairi",
     headingPrefix: "1. Kusajili Alama",
     subtitlePrefix: "Ngazi, madarasa, na masomo uliyopangiwa pekee katika",
     subtitleMiddle: "yanaonekana hapa (",
     subtitleSuffix: "yamewekwa kwa",
     selectClassSubjectLabel: "Darasa na Somo Ulilopangiwa",
-    noAssignedClassSubject:
-      "Hakuna darasa na somo lililopangiwa lililopatikana katika",
-    completionRateSuffix: "",
-    examCompletionRate: "Mtihani",
+    noAssignedClassSubject: "Hakuna darasa na somo lililopangiwa lililopatikana katika",
     studentsCountLabel: "wanafunzi",
     saveDraftBtn: "Hifadhi Rasimu",
-    retrieveRecentBtn: "Rejesha Alama za Hivi Karibuni",
-    draftSavedOk: "Rasimu imehifadhiwa na kutumwa kwenye ripoti.",
-    recentMarksRetrievedOk: "Alama za hivi karibuni zimerejeshwa.",
-    noRecentMarksErr: "Hakuna alama za hivi karibuni za kurejesha.",
-    unsavedDraftBadge: "Mabadiliko hayajahifadhiwa",
-    blockMarksBtn: "Zuia Alama",
-    unblockMarksBtn: "Fungua Alama",
-    marksBlockedErr:
-      "Uingizaji wa alama umezuiwa. Bonyeza 'Fungua Alama' ili kuhariri.",
-    marksBlockedBanner: "Alama zimezuiwa kwa sasa.",
+    draftSavedOk: "Rasimu imehifadhiwa ndani (haijatumwa kwenye ripoti).",
+    unsavedDraftBadge: "Rasimu imehifadhiwa kiotomatiki",
+    recoveredDraftBadge: "Imerejeshwa baada ya kuzima",
+    sendMarksBtn: "Tuma Alama",
+    sentBadge: "Imetumwa",
+    sendMarksConfirmTitle: "Thibitisha Kutuma Alama",
+    sendMarksConfirmBody:
+      "Baada ya kutuma alama za safu hii, hutaweza kuzihariri isipokuwa admin aidhinishe ombi la darasa na somo hili.",
+    sendBlockedMissingErr:
+      "Imeshindikana kutuma : baadhi ya wanafunzi bado hawana alama au ABS.",
+    columnSentOk: "Alama za safu zimetumwa na kufungwa.",
+    columnBlockedErr:
+      "Safu hii imeshatumwa. Tumia 'Omba Kuhariri' kwa darasa na somo hili.",
+    missingBtnLabel: "Zilizosalia",
+    missingNoneLabel: "Kamili (0)",
+    missingListTitle: "Wanafunzi ambao hawajasajiliwa:",
+    requestEditBtn: "Omba Kuhariri",
+    requestEditModalTitle: "Ombi la Kuhariri Alama (Darasa & Somo)",
+    requestEditModalBody:
+      "Ombi hili ni kwa darasa, somo, na muhula huu PEKEE. Admin akiidhinisha utaweza kuhariri tena.",
+    requestEditPlaceholder: "Eleza sababu ya kuhitaji kuhariri alama za darasa na somo hili...",
+    submitRequestBtn: "Tuma Ombi",
+    requestSentOk: "Ombi limetumwa kwa admin kwa darasa na somo hili.",
+    requestReasonRequiredErr: "Tafadhali weka sababu kabla ya kutuma ombi.",
+    requestPendingBadge: "Imeombwa (Inasubiri Admin)",
     gridHelpBeforeEnter: "Bonyeza",
     gridHelpAfterEnter: "kwenda kwenye kisanduku kinachofuata. Kuandika",
-    gridHelpZeroRule:
-      "au alama zinazozidi kiwango cha juu kumezuiwa; tumia",
+    gridHelpZeroRule: "au alama zinazozidi kiwango cha juu kumezuiwa; tumia",
     gridHelpAbsRule: "kwa wanafunzi wasiofanya (huhesabiwa 0 kwenye ripoti).",
     copyBtn: "Nakili",
     cutBtn: "Kata",
@@ -380,8 +452,7 @@ const MARKS_COPY: Record<
     avgLabel: "Wast.:",
     avgOf100Label: "/100:",
     absentCountLabel: "Wasiofika:",
-    errZeroNotAllowed:
-      "0 hairuhusiwi kama alama iliyoandikwa. Tumia 'ABS' ikiwa mwanafunzi hakufanya.",
+    errZeroNotAllowed: "0 hairuhusiwi kama alama iliyoandikwa. Tumia 'ABS' ikiwa mwanafunzi hakufanya.",
     errExceedsMaxPrefix: "IMEZUIWA : Alama (",
     errExceedsMaxMiddle: ") imezidi kiwango cha juu (",
     errExceedsMaxForPrefix: ") kwa",
@@ -397,15 +468,38 @@ const MARKS_COPY: Record<
     okPastedSkippedSuffix: "thamani zisizo sahihi/0/>juu zimerukwa).",
     okPastedCleanSuffix: "zimebandikwa kwa mafanikio.",
     okClearedPrefix: "Zimefutwa alama zote katika",
-    testLabel: "Jaribio",
-    midtermLabel: "Muhula wa kati",
-    examLabel: "Mtihani",
     defaultSubjectPrefix: "Somo",
     defaultLearnerPrefix: "Mwanafunzi",
   },
 };
 
 const ALERT_DURATION_MS = 6000;
+
+function formatCompactLearnerName(fullName: string): string {
+  const parts = String(fullName || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length <= 1) return parts[0] || "";
+  if (parts.length === 2) {
+    return `${parts[0]} ${parts[1][0]}.`;
+  }
+  return `${parts[0]} ${parts[1]} ${parts[2][0]}.`;
+}
+
+function safeSetLocalStorage(key: string, value: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
+
+function safeSetSessionStorage(key: string, value: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {}
+}
 
 function getSlotNumericValue(cell: CellScore | undefined): number {
   if (!cell || cell.absent) return 0;
@@ -445,39 +539,26 @@ function buildLinkedMarkPayload(params: {
     midtermCountForLevel,
     updatedAt,
   } = params;
-
-  const activeNums = ([1, 2, 3] as const).filter(
-    (n) => n <= midtermCountForLevel
-  );
-
+  const activeNums = ([1, 2, 3] as const).filter((n) => n <= midtermCountForLevel);
   const totalTests =
     Math.round(
       activeNums.reduce((sum, n) => sum + getSlotNumericValue(slots[`test_${n}`]), 0) * 10
     ) / 10;
   const totalMidterms =
     Math.round(
-      activeNums.reduce(
-        (sum, n) => sum + getSlotNumericValue(slots[`midterm_${n}`]),
-        0
-      ) * 10
+      activeNums.reduce((sum, n) => sum + getSlotNumericValue(slots[`midterm_${n}`]), 0) * 10
     ) / 10;
   const examsVal = getSlotNumericValue(slots.exam);
-
   const midterm1Combined =
-    Math.round(
-      (getSlotNumericValue(slots.test_1) + getSlotNumericValue(slots.midterm_1)) * 10
-    ) / 10;
+    Math.round((getSlotNumericValue(slots.test_1) + getSlotNumericValue(slots.midterm_1)) * 10) /
+    10;
   const midterm2Combined =
-    Math.round(
-      (getSlotNumericValue(slots.test_2) + getSlotNumericValue(slots.midterm_2)) * 10
-    ) / 10;
+    Math.round((getSlotNumericValue(slots.test_2) + getSlotNumericValue(slots.midterm_2)) * 10) /
+    10;
   const midterm3Combined =
-    Math.round(
-      (getSlotNumericValue(slots.test_3) + getSlotNumericValue(slots.midterm_3)) * 10
-    ) / 10;
-
-  const combinedScore =
-    Math.round((totalTests + totalMidterms + examsVal) * 10) / 10;
+    Math.round((getSlotNumericValue(slots.test_3) + getSlotNumericValue(slots.midterm_3)) * 10) /
+    10;
+  const combinedScore = Math.round((totalTests + totalMidterms + examsVal) * 10) / 10;
 
   return {
     id: `${schoolId}_${studentId}_${subjectId}_${term}`,
@@ -581,37 +662,28 @@ function studentMatchesSelectedClass(
 function isCellAccounted(cell: CellScore | undefined): boolean {
   if (!cell) return false;
   if (cell.absent) return true;
-  return (
-    typeof cell.value === "number" &&
-    Number.isFinite(cell.value) &&
-    cell.value > 0
-  );
+  return typeof cell.value === "number" && Number.isFinite(cell.value) && cell.value > 0;
 }
 
 function buildColumnsForMidtermCount(
   count: number,
-  labels: { testLabel: string; midtermLabel: string; examLabel: string }
+  labels: AssessmentLabelPair
 ): DynamicColumnDef[] {
   const safeCount = count === 1 || count === 2 || count === 3 ? count : 2;
+  const testsBase = (labels.testsLabel || "Tests").trim() || "Tests";
+  const midtermsBase = (labels.midtermsLabel || "Midterms").trim() || "Midterms";
+  const examsBase = (labels.examsLabel || "Exams").trim() || "Exams";
   const cols: DynamicColumnDef[] = [];
   for (let i = 1; i <= safeCount; i++) {
     const suffix = safeCount === 1 ? "" : ` ${i}`;
-    cols.push({
-      key: `test_${i}`,
-      label: `${labels.testLabel}${suffix}`,
-      group: "midterm",
-    });
+    cols.push({ key: `test_${i}`, label: `${testsBase}${suffix}`, group: "midterm" });
     cols.push({
       key: `midterm_${i}`,
-      label: `${labels.midtermLabel}${suffix}`,
+      label: `${midtermsBase}${suffix}`,
       group: "midterm",
     });
   }
-  cols.push({
-    key: "exam",
-    label: labels.examLabel,
-    group: "exam",
-  });
+  cols.push({ key: "exam", label: examsBase, group: "exam" });
   return cols;
 }
 
@@ -624,18 +696,10 @@ function getColumnMaxMarks(
     typeof sub.maxMarks === "number" && sub.maxMarks > 0
       ? sub.maxMarks
       : (sub.testMax || 0) + (sub.midtermMax || 0) + (sub.examMax || 0) || 100;
-  if (
-    col.group === "exam" &&
-    typeof sub.examMax === "number" &&
-    sub.examMax > 0
-  ) {
+  if (col.group === "exam" && typeof sub.examMax === "number" && sub.examMax > 0) {
     return sub.examMax;
   }
-  if (
-    col.key.startsWith("test_") &&
-    typeof sub.testMax === "number" &&
-    sub.testMax > 0
-  ) {
+  if (col.key.startsWith("test_") && typeof sub.testMax === "number" && sub.testMax > 0) {
     return sub.testMax;
   }
   if (
@@ -654,9 +718,7 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch {
-    // Fallback below
-  }
+  } catch {}
   try {
     const textarea = document.createElement("textarea");
     textarea.value = text;
@@ -706,9 +768,7 @@ function extractAssignedSubjectsFromRecord(
     pushItems(rec.subjectNames);
     pushItems(rec.taughtSubjects);
   }
-  if (collected.length === 0) {
-    pushItems(sessionSubs);
-  }
+  if (collected.length === 0) pushItems(sessionSubs);
   return Array.from(new Set(collected));
 }
 
@@ -727,9 +787,7 @@ function normalizeSnapshot(raw: unknown): MarksSnapshot | null {
   for (const [stuId, colsObj] of Object.entries(rawGrid)) {
     if (!colsObj || typeof colsObj !== "object") continue;
     gridScores[stuId] = {};
-    for (const [colKey, cellObj] of Object.entries(
-      colsObj as Record<string, unknown>
-    )) {
+    for (const [colKey, cellObj] of Object.entries(colsObj as Record<string, unknown>)) {
       const c = (cellObj || {}) as Record<string, unknown>;
       const numVal =
         typeof c.value === "number" && Number.isFinite(c.value) ? c.value : null;
@@ -743,7 +801,70 @@ function normalizeSnapshot(raw: unknown): MarksSnapshot | null {
   for (const [k, v] of Object.entries(rawDrafts)) {
     inputDrafts[k] = typeof v === "string" ? v : "";
   }
-  return { gridScores, inputDrafts };
+  return {
+    gridScores,
+    inputDrafts,
+    savedAt: typeof obj.savedAt === "string" ? obj.savedAt : undefined,
+  };
+}
+
+function parseLevelLabelsFromStorage(
+  schoolId: string
+): Record<LevelKey, AssessmentLabelPair> {
+  const result: Record<LevelKey, AssessmentLabelPair> = {
+    nursery: { ...DEFAULT_LEVEL_LABELS.nursery },
+    primary: { ...DEFAULT_LEVEL_LABELS.primary },
+    oLevel: { ...DEFAULT_LEVEL_LABELS.oLevel },
+    aLevel: { ...DEFAULT_LEVEL_LABELS.aLevel },
+  };
+  if (typeof window === "undefined") return result;
+
+  const legacyRaw = localStorage.getItem(`school_assessment_labels_${schoolId}`);
+  if (legacyRaw) {
+    try {
+      const legacy = JSON.parse(legacyRaw);
+      if (legacy && typeof legacy === "object") {
+        (Object.keys(result) as LevelKey[]).forEach((k) => {
+          result[k] = {
+            testsLabel: String(legacy.testsLabel ?? result[k].testsLabel),
+            midtermsLabel: String(legacy.midtermsLabel ?? result[k].midtermsLabel),
+            examsLabel: String(legacy.examsLabel ?? result[k].examsLabel),
+          };
+        });
+      }
+    } catch {}
+  }
+
+  const perLevelRaw = localStorage.getItem(
+    `school_level_assessment_labels_${schoolId}`
+  );
+  if (perLevelRaw) {
+    try {
+      const parsed = JSON.parse(perLevelRaw);
+      if (parsed && typeof parsed === "object") {
+        (Object.keys(result) as LevelKey[]).forEach((k) => {
+          const entry = parsed[k];
+          if (entry && typeof entry === "object") {
+            result[k] = {
+              testsLabel:
+                typeof entry.testsLabel === "string"
+                  ? entry.testsLabel
+                  : result[k].testsLabel,
+              midtermsLabel:
+                typeof entry.midtermsLabel === "string"
+                  ? entry.midtermsLabel
+                  : result[k].midtermsLabel,
+              examsLabel:
+                typeof entry.examsLabel === "string"
+                  ? entry.examsLabel
+                  : result[k].examsLabel,
+            };
+          }
+        });
+      }
+    } catch {}
+  }
+  return result;
 }
 
 export default function TeacherRegisteringMarks({
@@ -759,14 +880,27 @@ export default function TeacherRegisteringMarks({
     text: string;
   } | null>(null);
   const [cellAlerts, setCellAlerts] = useState<Record<string, string>>({});
-  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
-  const [isMarksBlocked, setIsMarksBlocked] = useState<boolean>(false);
+  const [pendingAction, setPendingAction] = useState<PendingColumnAction>(null);
+  const [pendingSendCol, setPendingSendCol] = useState<DynamicColumnDef | null>(null);
+  const [sentColumns, setSentColumns] = useState<Record<string, boolean>>({});
+  const [openMissingColKey, setOpenMissingColKey] = useState<string | null>(null);
+  const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
+
+  // Subject + class + term-scoped edit requests
+  const [editRequests, setEditRequests] = useState<MarkEditRequest[]>([]);
+  const [showRequestEditModal, setShowRequestEditModal] = useState(false);
+  const [requestEditReason, setRequestEditReason] = useState("");
+
+  // Tracks which approved request IDs have already been consumed for a given class+subject
+  const [consumedApprovalIds, setConsumedApprovalIds] = useState<Record<string, boolean>>({});
+
   const [hasUnsavedDraft, setHasUnsavedDraft] = useState<boolean>(false);
-  const [recentSnapshot, setRecentSnapshot] = useState<MarksSnapshot | null>(
-    null
-  );
+  const [isRecoveredDraft, setIsRecoveredDraft] = useState<boolean>(false);
   const [activeTerm, setActiveTerm] = useState<string>("TERM 1");
   const [academicYear, setAcademicYear] = useState<string>("2026-2027");
+  const [levelLabelsMap, setLevelLabelsMap] = useState<
+    Record<LevelKey, AssessmentLabelPair>
+  >(() => parseLevelLabelsFromStorage(schoolId));
   const [levelsConfig, setLevelsConfig] = useState<Record<LevelKey, LevelConfig>>({
     nursery: { enabled: true, language: "English", midtermsCount: 1 },
     primary: { enabled: true, language: "English", midtermsCount: 2 },
@@ -777,9 +911,7 @@ export default function TeacherRegisteringMarks({
   const [subjectsList, setSubjectsList] = useState<SubjectItem[]>([]);
   const [studentsList, setStudentsList] = useState<StudentItem[]>([]);
   const [marksList, setMarksList] = useState<MarkRecord[]>([]);
-  const [allocationsList, setAllocationsList] = useState<TeacherAllocationRecord[]>(
-    []
-  );
+  const [allocationsList, setAllocationsList] = useState<TeacherAllocationRecord[]>([]);
   const [matchedStaffRecord, setMatchedStaffRecord] = useState<Record<
     string,
     unknown
@@ -787,9 +919,9 @@ export default function TeacherRegisteringMarks({
   const [teacherAssignedClasses, setTeacherAssignedClasses] = useState<string[]>(
     session.assignedClasses || []
   );
-  const [teacherAssignedSubjects, setTeacherAssignedSubjects] = useState<
-    string[]
-  >(session.assignedSubjects || []);
+  const [teacherAssignedSubjects, setTeacherAssignedSubjects] = useState<string[]>(
+    session.assignedSubjects || []
+  );
   const [selectedLevel, setSelectedLevel] = useState<LevelKey>(
     session.assignedLevels[0] || "primary"
   );
@@ -801,416 +933,146 @@ export default function TeacherRegisteringMarks({
   const [inputDrafts, setInputDrafts] = useState<Record<string, string>>({});
 
   const cellInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const missingPopoverRef = useRef<HTMLDivElement | null>(null);
   const hydratedContextRef = useRef<string>("");
   const activeSubjectIdRef = useRef<string>("");
+  const activeClassRef = useRef<string>("");
   const activeTermRef = useRef<string>(activeTerm);
+  const latestGridRef = useRef(gridScores);
+  const latestDraftsRef = useRef(inputDrafts);
+  const hasDirtyRef = useRef(false);
   const statusTimerRef = useRef<number | null>(null);
   const cellAlertTimersRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     activeTermRef.current = activeTerm;
   }, [activeTerm]);
+  useEffect(() => {
+    activeClassRef.current = selectedClass;
+  }, [selectedClass]);
+  useEffect(() => {
+    latestGridRef.current = gridScores;
+  }, [gridScores]);
+  useEffect(() => {
+    latestDraftsRef.current = inputDrafts;
+  }, [inputDrafts]);
+  useEffect(() => {
+    hasDirtyRef.current = hasUnsavedDraft;
+  }, [hasUnsavedDraft]);
 
-  const clearStatusBanner = useCallback(() => {
-    if (statusTimerRef.current !== null) {
-      window.clearTimeout(statusTimerRef.current);
-      statusTimerRef.current = null;
-    }
-    setStatusBanner(null);
-  }, []);
+  const teacherKey = norm(teacherId || teacherName || "teacher");
 
-  const notify = useCallback((type: "ok" | "err" | "warn", text: string) => {
-    if (statusTimerRef.current !== null) {
-      window.clearTimeout(statusTimerRef.current);
-      statusTimerRef.current = null;
-    }
-    setStatusBanner({ type, text });
-    statusTimerRef.current = window.setTimeout(() => {
-      setStatusBanner(null);
-      statusTimerRef.current = null;
-    }, ALERT_DURATION_MS);
-  }, []);
-
-  const showCellAlert = useCallback(
-    (cellKey: string, msg: string) => {
-      if (cellAlertTimersRef.current[cellKey]) {
-        window.clearTimeout(cellAlertTimersRef.current[cellKey]);
-      }
-      setCellAlerts((prev) => ({ ...prev, [cellKey]: msg }));
-      notify("err", msg);
-      cellAlertTimersRef.current[cellKey] = window.setTimeout(() => {
-        delete cellAlertTimersRef.current[cellKey];
-        setCellAlerts((prev) => {
-          if (!prev[cellKey]) return prev;
-          const copy = { ...prev };
-          delete copy[cellKey];
-          return copy;
-        });
-      }, ALERT_DURATION_MS);
-    },
-    [notify]
+  const getAutoDraftStorageKey = useCallback(
+    (cls: string, subId: string, termVal: string) =>
+      `school_autosave_draft_${schoolId}_${teacherKey}_${norm(cls)}_${subId}_${norm(
+        termVal
+      )}`,
+    [schoolId, teacherKey]
   );
 
-  useEffect(() => {
-    return () => {
-      if (statusTimerRef.current !== null) {
-        window.clearTimeout(statusTimerRef.current);
-      }
-      Object.values(cellAlertTimersRef.current).forEach((timerId) => {
-        window.clearTimeout(timerId);
-      });
-    };
-  }, []);
+  const getSentColsStorageKey = useCallback(
+    (cls: string, subId: string, termVal: string) =>
+      `school_sent_cols_${schoolId}_${teacherKey}_${norm(cls)}_${subId}_${norm(
+        termVal
+      )}`,
+    [schoolId, teacherKey]
+  );
 
-  const captureSnapshot = useCallback(
+  const getConsumedApprovalsKey = useCallback(
+    () => `school_consumed_edit_approvals_${schoolId}_${teacherKey}`,
+    [schoolId, teacherKey]
+  );
+
+  const flushAutoDraftNow = useCallback(
     (
       scores: Record<string, Record<string, CellScore>>,
       drafts: Record<string, string>
-    ): MarksSnapshot => ({
-      gridScores: JSON.parse(JSON.stringify(scores || {})),
-      inputDrafts: { ...(drafts || {}) },
-    }),
-    []
-  );
-
-  const saveRecentSnapshotToStorage = useCallback(
-    (snap: MarksSnapshot) => {
-      setRecentSnapshot(snap);
+    ) => {
+      const cls = activeClassRef.current;
       const subId = activeSubjectIdRef.current;
       const termVal = activeTermRef.current;
-      if (typeof window !== "undefined" && selectedClass && subId) {
-        const snapKey = `school_recent_marks_${schoolId}_${selectedClass}_${subId}_${termVal}`;
-        localStorage.setItem(snapKey, JSON.stringify(snap));
-      }
+      if (!cls || !subId) return;
+      const snap: MarksSnapshot = {
+        gridScores: scores,
+        inputDrafts: drafts,
+        savedAt: new Date().toISOString(),
+      };
+      const serialized = JSON.stringify(snap);
+      const key = getAutoDraftStorageKey(cls, subId, termVal);
+      safeSetLocalStorage(key, serialized);
+      safeSetSessionStorage(key, serialized);
     },
-    [schoolId, selectedClass]
+    [getAutoDraftStorageKey]
   );
 
-  const loadSchoolMarksData = useCallback(() => {
-    if (typeof window === "undefined" || !schoolId) return;
-
-    setActiveTerm(
-      localStorage.getItem(`school_active_term_${schoolId}`) || "TERM 1"
-    );
-    setAcademicYear(
-      localStorage.getItem(`school_academic_year_${schoolId}`) || "2026-2027"
-    );
-
-    const rawStaff =
-      localStorage.getItem(`school_staff_directory_${schoolId}`) ||
-      localStorage.getItem(`school_teachers_${schoolId}`) ||
-      localStorage.getItem(`school_staff_${schoolId}`);
-    let matchedStaff: Record<string, unknown> | null = null;
-    if (rawStaff) {
-      try {
-        const parsed = JSON.parse(rawStaff);
-        if (Array.isArray(parsed)) {
-          matchedStaff =
-            parsed.find(
-              (m: Record<string, unknown>) =>
-                (teacherId && norm(String(m.id ?? "")) === norm(teacherId)) ||
-                (teacherName &&
-                  norm(String(m.name ?? m.fullName ?? "")) === norm(teacherName))
-            ) || null;
-        }
-      } catch {}
-    }
-    setMatchedStaffRecord(matchedStaff);
-
-    let parsedAllocations: TeacherAllocationRecord[] = [];
-    const rawAllocations = localStorage.getItem(
-      `school_teacher_allocations_${schoolId}`
-    );
-    if (rawAllocations) {
-      try {
-        const arr = JSON.parse(rawAllocations);
-        if (Array.isArray(arr)) {
-          parsedAllocations = arr;
-        }
-      } catch {}
-    }
-    setAllocationsList(parsedAllocations);
-
-    const resolvedSubs = extractAssignedSubjectsFromRecord(
-      matchedStaff,
-      session.assignedSubjects || []
-    );
-    setTeacherAssignedSubjects(resolvedSubs);
-
-    const rawStaffCls =
-      matchedStaff?.assignedClasses ??
-      matchedStaff?.assignedClassStream ??
-      matchedStaff?.assignedClass ??
-      matchedStaff?.classStream ??
-      session.assignedClasses;
-    if (Array.isArray(rawStaffCls)) {
-      const cleaned = rawStaffCls.map(String).filter(Boolean);
-      if (cleaned.length > 0) setTeacherAssignedClasses(cleaned);
-    } else if (typeof rawStaffCls === "string" && rawStaffCls.trim()) {
-      setTeacherAssignedClasses(
-        rawStaffCls
-          .split(/[,;]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-      );
-    }
-
-    const deletedRaw = localStorage.getItem(
-      `school_deleted_classes_${schoolId}`
-    );
-    const deletedSet = new Set<string>();
-    if (deletedRaw) {
-      try {
-        const arr = JSON.parse(deletedRaw);
-        if (Array.isArray(arr)) {
-          arr.forEach((x: unknown) => deletedSet.add(norm(String(x))));
-        }
-      } catch {}
-    }
-
-    let parsedLevels: Record<LevelKey, LevelConfig> = {
-      nursery: { enabled: true, language: "English", midtermsCount: 1 },
-      primary: { enabled: true, language: "English", midtermsCount: 2 },
-      oLevel: { enabled: false, language: "English", midtermsCount: 2 },
-      aLevel: { enabled: false, language: "English", midtermsCount: 2 },
-    };
-    const rawLvls = localStorage.getItem(`school_levels_v2_${schoolId}`);
-    if (rawLvls) {
-      try {
-        parsedLevels = { ...parsedLevels, ...JSON.parse(rawLvls) };
-      } catch {}
-    }
-    setLevelsConfig(parsedLevels);
-
-    let parsedClasses: ClassStream[] = [];
-    const rawCls = localStorage.getItem(`school_classes_${schoolId}`);
-    if (rawCls) {
-      try {
-        const arr = JSON.parse(rawCls);
-        if (Array.isArray(arr)) {
-          parsedClasses = arr
-            .filter(
-              (c: Record<string, unknown>) =>
-                !deletedSet.has(norm(String(c.name ?? c.className ?? "")))
-            )
-            .map((c: Record<string, unknown>, idx: number) => ({
-              id: String(c.id ?? `cls_${idx}`),
-              level: (parseLevelKey(String(c.level ?? "")) ||
-                "primary") as LevelKey,
-              name: String(c.name ?? c.className ?? ""),
-            }));
-        }
-      } catch {}
-    }
-    setClassesList(parsedClasses);
-
-    let optionalMaxMap: Record<string, Record<string, unknown>> = {};
-    const rawOptionalMax =
-      localStorage.getItem(`school_subject_max_marks_${schoolId}`) ||
-      localStorage.getItem(`school_level_subject_max_${schoolId}`);
-    if (rawOptionalMax) {
-      try {
-        optionalMaxMap = JSON.parse(rawOptionalMax) || {};
-      } catch {}
-    }
-
-    let parsedSubjects: SubjectItem[] = [];
-    const rawSubs = localStorage.getItem(`school_subjects_${schoolId}`);
-    if (rawSubs) {
-      try {
-        const arr = JSON.parse(rawSubs);
-        if (Array.isArray(arr)) {
-          parsedSubjects = arr
-            .filter(
-              (s: Record<string, unknown>) =>
-                !deletedSet.has(
-                  norm(String(s.classStream ?? s.className ?? ""))
-                )
-            )
-            .map((s: Record<string, unknown>, idx: number) => {
-              const subId = String(s.id ?? s.subjectId ?? `sub_${idx}`);
-              const subName = String(
-                s.name ??
-                  s.subjectName ??
-                  `${t.defaultSubjectPrefix} ${idx + 1}`
-              );
-              const extra =
-                optionalMaxMap[subId] || optionalMaxMap[norm(subName)] || {};
-              const numOrUndef = (v: unknown) =>
-                v !== undefined &&
-                v !== null &&
-                v !== "" &&
-                Number.isFinite(Number(v))
-                  ? Number(v)
-                  : undefined;
-              return {
-                id: subId,
-                level: (parseLevelKey(String(s.level ?? "")) ||
-                  parseLevelKey(String(s.classStream ?? "")) ||
-                  "primary") as LevelKey,
-                classStream: String(s.classStream ?? s.className ?? ""),
-                name: subName,
-                testMax: numOrUndef(
-                  s.testMax ?? s.testsMax ?? extra.testsMax
-                ),
-                midtermMax: numOrUndef(
-                  s.midtermMax ?? s.midtermsMax ?? extra.midtermsMax
-                ),
-                examMax: numOrUndef(
-                  s.examMax ?? s.examsMax ?? extra.examsMax
-                ),
-                maxMarks:
-                  numOrUndef(
-                    s.maxMarks ??
-                      s.totalMax ??
-                      s.maxScore ??
-                      s.outOf ??
-                      extra.maxMarks
-                  ) ?? 100,
-              };
-            });
-        }
-      } catch {}
-    }
-    setSubjectsList(parsedSubjects);
-
-    let parsedStudents: StudentItem[] = [];
-    const rawStu =
-      localStorage.getItem(`school_students_${schoolId}`) ||
-      localStorage.getItem(`school_learners_${schoolId}`);
-    if (rawStu) {
-      try {
-        const arr = JSON.parse(rawStu);
-        if (Array.isArray(arr)) {
-          parsedStudents = arr.map((st: Record<string, unknown>, idx: number) => ({
-            id: String(st.id ?? st.studentId ?? `stu_${idx}`),
-            fullName: String(
-              st.name ??
-                st.fullName ??
-                st.studentName ??
-                `${t.defaultLearnerPrefix} ${idx + 1}`
-            ),
-            classStream: String(
-              st.classStream ?? st.className ?? st.class ?? st.stream ?? ""
-            ),
-            level: parseLevelKey(String(st.level ?? "")) || undefined,
-            regNumber: String(
-              st.regNumber ?? st.admissionNumber ?? st.code ?? ""
-            ),
-            gender: String(st.gender ?? st.sex ?? ""),
-          }));
-        }
-      } catch {}
-    }
-    setStudentsList(parsedStudents);
-
-    const rawMarks =
-      localStorage.getItem(`school_marks_${schoolId}`) ||
-      localStorage.getItem(`school_student_marks_${schoolId}`);
-    if (rawMarks) {
-      try {
-        const arr = JSON.parse(rawMarks);
-        if (Array.isArray(arr)) {
-          setMarksList(arr);
-        }
-      } catch {}
-    } else {
-      setMarksList([]);
-    }
-  }, [
-    schoolId,
-    teacherId,
-    teacherName,
-    session.assignedClasses,
-    session.assignedSubjects,
-    t.defaultSubjectPrefix,
-    t.defaultLearnerPrefix,
-  ]);
-
   useEffect(() => {
-    loadSchoolMarksData();
-    const sync = () => loadSchoolMarksData();
-    window.addEventListener("storage", sync);
-    window.addEventListener("schoolSettingsUpdated", sync);
-    window.addEventListener("staffAssignmentsUpdated", sync);
+    const handleFlush = () => {
+      if (!hasDirtyRef.current) return;
+      flushAutoDraftNow(latestGridRef.current, latestDraftsRef.current);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") handleFlush();
+    };
+    window.addEventListener("beforeunload", handleFlush);
+    window.addEventListener("pagehide", handleFlush);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
-      window.removeEventListener("storage", sync);
-      window.removeEventListener("schoolSettingsUpdated", sync);
-      window.removeEventListener("staffAssignmentsUpdated", sync);
+      window.removeEventListener("beforeunload", handleFlush);
+      window.removeEventListener("pagehide", handleFlush);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [loadSchoolMarksData]);
-
-  const teacherAllocations = useMemo(() => {
-    const matchedId = norm(String(matchedStaffRecord?.id ?? teacherId ?? ""));
-    const matchedName = norm(
-      String(matchedStaffRecord?.name ?? teacherName ?? "")
-    );
-    return allocationsList.filter((a) => {
-      const aTid = norm(String(a.teacherId ?? ""));
-      const aTname = norm(String(a.teacherName ?? ""));
-      return (
-        (matchedId && aTid === matchedId) ||
-        (matchedName && aTname === matchedName)
-      );
-    });
-  }, [allocationsList, matchedStaffRecord, teacherId, teacherName]);
-
-  const registeredLevels = useMemo(() => {
-    const found = new Set<LevelKey>();
-    const staffLevels = Array.isArray(matchedStaffRecord?.levels)
-      ? (matchedStaffRecord.levels as unknown[])
-      : [];
-    for (const rawLvl of [...staffLevels, ...(session.assignedLevels || [])]) {
-      const parsed = parseLevelKey(String(rawLvl ?? ""));
-      if (parsed && levelsConfig[parsed]?.enabled !== false) {
-        found.add(parsed);
-      }
-    }
-    for (const alloc of teacherAllocations) {
-      const parsed =
-        parseLevelKey(String(alloc.level ?? "")) ||
-        parseLevelKey(String(alloc.classStream ?? ""));
-      if (parsed && levelsConfig[parsed]?.enabled !== false) {
-        found.add(parsed);
-      }
-    }
-    for (const cName of teacherAssignedClasses) {
-      const clsMatch = classesList.find((c) => norm(c.name) === norm(cName));
-      if (clsMatch && levelsConfig[clsMatch.level]?.enabled !== false) {
-        found.add(clsMatch.level);
-      } else {
-        const inferred = parseLevelKey(cName);
-        if (inferred && levelsConfig[inferred]?.enabled !== false) {
-          found.add(inferred);
-        }
-      }
-    }
-    if (found.size === 0) {
-      (Object.keys(LEVEL_LABELS) as LevelKey[]).forEach((k) => {
-        if (levelsConfig[k]?.enabled) found.add(k);
-      });
-    }
-    return Array.from(found);
-  }, [
-    matchedStaffRecord,
-    session.assignedLevels,
-    teacherAllocations,
-    teacherAssignedClasses,
-    classesList,
-    levelsConfig,
-  ]);
+  }, [flushAutoDraftNow]);
 
   useEffect(() => {
-    if (
-      registeredLevels.length > 0 &&
-      !registeredLevels.includes(selectedLevel)
-    ) {
-      setSelectedLevel(registeredLevels[0]);
-    }
-  }, [registeredLevels, selectedLevel]);
+    if (!openMissingColKey) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (
+        missingPopoverRef.current &&
+        target &&
+        !missingPopoverRef.current.contains(target)
+      ) {
+        setOpenMissingColKey(null);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+    };
+  }, [openMissingColKey]);
+
+  const loadEditRequests = useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem(`school_mark_edit_requests_${schoolId}`);
+      if (!raw) {
+        setEditRequests([]);
+      } else {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setEditRequests(parsed);
+      }
+    } catch {}
+    try {
+      const rawConsumed = localStorage.getItem(getConsumedApprovalsKey());
+      if (rawConsumed) {
+        const parsed = JSON.parse(rawConsumed);
+        if (parsed && typeof parsed === "object") setConsumedApprovalIds(parsed);
+      }
+    } catch {}
+  }, [schoolId, getConsumedApprovalsKey]);
 
   const assignedClassSubjectOptions = useMemo<AssignedClassSubjectOption[]>(() => {
-    const levelAllocs = teacherAllocations.filter((a) => {
+    const levelAllocs = allocationsList.filter((a) => {
+      const aTid = norm(String(a.teacherId ?? ""));
+      const aTname = norm(String(a.teacherName ?? ""));
+      const matchedId = norm(String(matchedStaffRecord?.id ?? teacherId ?? ""));
+      const matchedName = norm(String(matchedStaffRecord?.name ?? teacherName ?? ""));
+      const isTeacher =
+        (matchedId && aTid === matchedId) ||
+        (matchedName && aTname === matchedName);
+      if (!isTeacher) return false;
       const clsObj = classesList.find(
         (c) => norm(c.name) === norm(String(a.classStream ?? ""))
       );
@@ -1287,30 +1149,16 @@ export default function TeacherRegisteringMarks({
       });
     });
   }, [
-    teacherAllocations,
-    teacherAssignedClasses,
-    teacherAssignedSubjects,
+    allocationsList,
+    matchedStaffRecord,
+    teacherId,
+    teacherName,
     classesList,
     selectedLevel,
     subjectsList,
+    teacherAssignedClasses,
+    teacherAssignedSubjects,
   ]);
-
-  useEffect(() => {
-    if (assignedClassSubjectOptions.length === 0) {
-      setSelectedClass("");
-      setSelectedSubjectId("");
-      return;
-    }
-    const stillValid = assignedClassSubjectOptions.some(
-      (opt) =>
-        norm(opt.className) === norm(selectedClass) &&
-        opt.subjectId === selectedSubjectId
-    );
-    if (!stillValid) {
-      setSelectedClass(assignedClassSubjectOptions[0].className);
-      setSelectedSubjectId(assignedClassSubjectOptions[0].subjectId);
-    }
-  }, [assignedClassSubjectOptions, selectedClass, selectedSubjectId]);
 
   const activeSubject = useMemo(() => {
     const found =
@@ -1343,6 +1191,434 @@ export default function TeacherRegisteringMarks({
     selectedLevel,
   ]);
 
+  const currentSubjectEditRequest = useMemo(() => {
+    if (!selectedClass || !activeSubject) return null;
+    const matches = editRequests.filter((r) => {
+      const sameSchool = norm(r.schoolId || schoolId) === norm(schoolId);
+      const sameTeacher =
+        norm(r.teacherId || r.teacherName || "") === teacherKey;
+      const sameTerm = norm(r.term || "") === norm(activeTerm);
+      const sameClass =
+        Boolean(r.classStream) && norm(r.classStream || "") === norm(selectedClass);
+      const sameSubject =
+        (Boolean(r.subjectId) && r.subjectId === activeSubject.id) ||
+        (Boolean(r.subjectName) &&
+          norm(r.subjectName || "") === norm(activeSubject.name));
+      return sameSchool && sameTeacher && sameTerm && sameClass && sameSubject;
+    });
+    return matches.length > 0 ? matches[matches.length - 1] : null;
+  }, [editRequests, schoolId, teacherKey, activeTerm, selectedClass, activeSubject]);
+
+  const consumedApprovalKey = useMemo(() => {
+    if (!currentSubjectEditRequest || !selectedClass || !activeSubject) return "";
+    return `${currentSubjectEditRequest.id}__${norm(selectedClass)}__${activeSubject.id}`;
+  }, [currentSubjectEditRequest, selectedClass, activeSubject]);
+
+  const isSubjectEditApproved = useMemo(() => {
+    if (
+      !currentSubjectEditRequest ||
+      currentSubjectEditRequest.status !== "approved" ||
+      !consumedApprovalKey
+    ) {
+      return false;
+    }
+    return !consumedApprovalIds[consumedApprovalKey];
+  }, [currentSubjectEditRequest, consumedApprovalKey, consumedApprovalIds]);
+
+  const clearStatusBanner = useCallback(() => {
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    setStatusBanner(null);
+  }, []);
+
+  const notify = useCallback((type: "ok" | "err" | "warn", text: string) => {
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    setStatusBanner({ type, text });
+    statusTimerRef.current = window.setTimeout(() => {
+      setStatusBanner(null);
+      statusTimerRef.current = null;
+    }, ALERT_DURATION_MS);
+  }, []);
+
+  const showCellAlert = useCallback(
+    (cellKey: string, msg: string) => {
+      if (cellAlertTimersRef.current[cellKey]) {
+        window.clearTimeout(cellAlertTimersRef.current[cellKey]);
+      }
+      setCellAlerts((prev) => ({ ...prev, [cellKey]: msg }));
+      notify("err", msg);
+      cellAlertTimersRef.current[cellKey] = window.setTimeout(() => {
+        delete cellAlertTimersRef.current[cellKey];
+        setCellAlerts((prev) => {
+          if (!prev[cellKey]) return prev;
+          const copy = { ...prev };
+          delete copy[cellKey];
+          return copy;
+        });
+      }, ALERT_DURATION_MS);
+    },
+    [notify]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current !== null) window.clearTimeout(statusTimerRef.current);
+      Object.values(cellAlertTimersRef.current).forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const captureSnapshot = useCallback(
+    (
+      scores: Record<string, Record<string, CellScore>>,
+      drafts: Record<string, string>
+    ): MarksSnapshot => ({
+      gridScores: JSON.parse(JSON.stringify(scores || {})),
+      inputDrafts: { ...(drafts || {}) },
+      savedAt: new Date().toISOString(),
+    }),
+    []
+  );
+
+  const saveRecentSnapshotToStorage = useCallback(
+    (snap: MarksSnapshot) => {
+      const subId = activeSubjectIdRef.current;
+      const termVal = activeTermRef.current;
+      if (typeof window !== "undefined" && selectedClass && subId) {
+        const snapKey = `school_recent_marks_${schoolId}_${selectedClass}_${subId}_${termVal}`;
+        safeSetLocalStorage(snapKey, JSON.stringify(snap));
+      }
+    },
+    [schoolId, selectedClass]
+  );
+
+  const loadSchoolMarksData = useCallback(() => {
+    if (typeof window === "undefined" || !schoolId) return;
+    setActiveTerm(localStorage.getItem(`school_active_term_${schoolId}`) || "TERM 1");
+    setAcademicYear(
+      localStorage.getItem(`school_academic_year_${schoolId}`) || "2026-2027"
+    );
+    setLevelLabelsMap(parseLevelLabelsFromStorage(schoolId));
+    loadEditRequests();
+
+    const rawStaff =
+      localStorage.getItem(`school_staff_directory_${schoolId}`) ||
+      localStorage.getItem(`school_teachers_${schoolId}`) ||
+      localStorage.getItem(`school_staff_${schoolId}`);
+    let matchedStaff: Record<string, unknown> | null = null;
+    if (rawStaff) {
+      try {
+        const parsed = JSON.parse(rawStaff);
+        if (Array.isArray(parsed)) {
+          matchedStaff =
+            parsed.find(
+              (m: Record<string, unknown>) =>
+                (teacherId && norm(String(m.id ?? "")) === norm(teacherId)) ||
+                (teacherName &&
+                  norm(String(m.name ?? m.fullName ?? "")) === norm(teacherName))
+            ) || null;
+        }
+      } catch {}
+    }
+    setMatchedStaffRecord(matchedStaff);
+
+    let parsedAllocations: TeacherAllocationRecord[] = [];
+    const rawAllocations = localStorage.getItem(
+      `school_teacher_allocations_${schoolId}`
+    );
+    if (rawAllocations) {
+      try {
+        const arr = JSON.parse(rawAllocations);
+        if (Array.isArray(arr)) parsedAllocations = arr;
+      } catch {}
+    }
+    setAllocationsList(parsedAllocations);
+
+    const resolvedSubs = extractAssignedSubjectsFromRecord(
+      matchedStaff,
+      session.assignedSubjects || []
+    );
+    setTeacherAssignedSubjects(resolvedSubs);
+
+    const rawStaffCls =
+      matchedStaff?.assignedClasses ??
+      matchedStaff?.assignedClassStream ??
+      matchedStaff?.assignedClass ??
+      matchedStaff?.classStream ??
+      session.assignedClasses;
+    if (Array.isArray(rawStaffCls)) {
+      const cleaned = rawStaffCls.map(String).filter(Boolean);
+      if (cleaned.length > 0) setTeacherAssignedClasses(cleaned);
+    } else if (typeof rawStaffCls === "string" && rawStaffCls.trim()) {
+      setTeacherAssignedClasses(
+        rawStaffCls
+          .split(/[,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      );
+    }
+
+    const deletedRaw = localStorage.getItem(`school_deleted_classes_${schoolId}`);
+    const deletedSet = new Set<string>();
+    if (deletedRaw) {
+      try {
+        const arr = JSON.parse(deletedRaw);
+        if (Array.isArray(arr)) {
+          arr.forEach((x: unknown) => deletedSet.add(norm(String(x))));
+        }
+      } catch {}
+    }
+
+    let parsedLevels: Record<LevelKey, LevelConfig> = {
+      nursery: { enabled: true, language: "English", midtermsCount: 1 },
+      primary: { enabled: true, language: "English", midtermsCount: 2 },
+      oLevel: { enabled: false, language: "English", midtermsCount: 2 },
+      aLevel: { enabled: false, language: "English", midtermsCount: 2 },
+    };
+    const rawLvls = localStorage.getItem(`school_levels_v2_${schoolId}`);
+    if (rawLvls) {
+      try {
+        parsedLevels = { ...parsedLevels, ...JSON.parse(rawLvls) };
+      } catch {}
+    }
+    setLevelsConfig(parsedLevels);
+
+    let parsedClasses: ClassStream[] = [];
+    const rawCls = localStorage.getItem(`school_classes_${schoolId}`);
+    if (rawCls) {
+      try {
+        const arr = JSON.parse(rawCls);
+        if (Array.isArray(arr)) {
+          parsedClasses = arr
+            .filter(
+              (c: Record<string, unknown>) =>
+                !deletedSet.has(norm(String(c.name ?? c.className ?? "")))
+            )
+            .map((c: Record<string, unknown>, idx: number) => ({
+              id: String(c.id ?? `cls_${idx}`),
+              level: (parseLevelKey(String(c.level ?? "")) || "primary") as LevelKey,
+              name: String(c.name ?? c.className ?? ""),
+            }));
+        }
+      } catch {}
+    }
+    setClassesList(parsedClasses);
+
+    let optionalMaxMap: Record<string, Record<string, unknown>> = {};
+    const rawOptionalMax =
+      localStorage.getItem(`school_subject_max_marks_${schoolId}`) ||
+      localStorage.getItem(`school_level_subject_max_${schoolId}`);
+    if (rawOptionalMax) {
+      try {
+        optionalMaxMap = JSON.parse(rawOptionalMax) || {};
+      } catch {}
+    }
+
+    let parsedSubjects: SubjectItem[] = [];
+    const rawSubs = localStorage.getItem(`school_subjects_${schoolId}`);
+    if (rawSubs) {
+      try {
+        const arr = JSON.parse(rawSubs);
+        if (Array.isArray(arr)) {
+          parsedSubjects = arr
+            .filter(
+              (s: Record<string, unknown>) =>
+                !deletedSet.has(norm(String(s.classStream ?? s.className ?? "")))
+            )
+            .map((s: Record<string, unknown>, idx: number) => {
+              const subId = String(s.id ?? s.subjectId ?? `sub_${idx}`);
+              const subName = String(
+                s.name ?? s.subjectName ?? `${t.defaultSubjectPrefix} ${idx + 1}`
+              );
+              const extra = optionalMaxMap[subId] || optionalMaxMap[norm(subName)] || {};
+              const numOrUndef = (v: unknown) =>
+                v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v))
+                  ? Number(v)
+                  : undefined;
+              return {
+                id: subId,
+                level: (parseLevelKey(String(s.level ?? "")) ||
+                  parseLevelKey(String(s.classStream ?? "")) ||
+                  "primary") as LevelKey,
+                classStream: String(s.classStream ?? s.className ?? ""),
+                name: subName,
+                testMax: numOrUndef(s.testMax ?? s.testsMax ?? extra.testsMax),
+                midtermMax: numOrUndef(
+                  s.midtermMax ?? s.midtermsMax ?? extra.midtermsMax
+                ),
+                examMax: numOrUndef(s.examMax ?? s.examsMax ?? extra.examsMax),
+                maxMarks:
+                  numOrUndef(
+                    s.maxMarks ??
+                      s.totalMax ??
+                      s.maxScore ??
+                      s.outOf ??
+                      extra.maxMarks
+                  ) ?? 100,
+              };
+            });
+        }
+      } catch {}
+    }
+    setSubjectsList(parsedSubjects);
+
+    let parsedStudents: StudentItem[] = [];
+    const rawStu =
+      localStorage.getItem(`school_students_${schoolId}`) ||
+      localStorage.getItem(`school_learners_${schoolId}`);
+    if (rawStu) {
+      try {
+        const arr = JSON.parse(rawStu);
+        if (Array.isArray(arr)) {
+          parsedStudents = arr.map((st: Record<string, unknown>, idx: number) => ({
+            id: String(st.id ?? st.studentId ?? `stu_${idx}`),
+            fullName: String(
+              st.name ??
+                st.fullName ??
+                st.studentName ??
+                `${t.defaultLearnerPrefix} ${idx + 1}`
+            ),
+            classStream: String(
+              st.classStream ?? st.className ?? st.class ?? st.stream ?? ""
+            ),
+            level: parseLevelKey(String(st.level ?? "")) || undefined,
+            regNumber: String(st.regNumber ?? st.admissionNumber ?? st.code ?? ""),
+            gender: String(st.gender ?? st.sex ?? ""),
+          }));
+        }
+      } catch {}
+    }
+    setStudentsList(parsedStudents);
+
+    const rawMarks =
+      localStorage.getItem(`school_marks_${schoolId}`) ||
+      localStorage.getItem(`school_student_marks_${schoolId}`);
+    if (rawMarks) {
+      try {
+        const arr = JSON.parse(rawMarks);
+        if (Array.isArray(arr)) setMarksList(arr);
+      } catch {}
+    } else {
+      setMarksList([]);
+    }
+  }, [
+    schoolId,
+    teacherId,
+    teacherName,
+    session.assignedClasses,
+    session.assignedSubjects,
+    t.defaultSubjectPrefix,
+    t.defaultLearnerPrefix,
+    loadEditRequests,
+  ]);
+
+  useEffect(() => {
+    loadSchoolMarksData();
+    getDoc(doc(db, "schools", schoolId))
+      .then((snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        if (
+          data?.levelAssessmentLabels &&
+          typeof data.levelAssessmentLabels === "object"
+        ) {
+          safeSetLocalStorage(
+            `school_level_assessment_labels_${schoolId}`,
+            JSON.stringify(data.levelAssessmentLabels)
+          );
+          setLevelLabelsMap(parseLevelLabelsFromStorage(schoolId));
+        }
+      })
+      .catch(() => {});
+
+    const sync = () => loadSchoolMarksData();
+    window.addEventListener("storage", sync);
+    window.addEventListener("schoolSettingsUpdated", sync);
+    window.addEventListener("staffAssignmentsUpdated", sync);
+    window.addEventListener("markEditRequestsUpdated", sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener("schoolSettingsUpdated", sync);
+      window.removeEventListener("staffAssignmentsUpdated", sync);
+      window.removeEventListener("markEditRequestsUpdated", sync);
+    };
+  }, [loadSchoolMarksData, schoolId]);
+
+  const registeredLevels = useMemo(() => {
+    const found = new Set<LevelKey>();
+    const staffLevels = Array.isArray(matchedStaffRecord?.levels)
+      ? (matchedStaffRecord.levels as unknown[])
+      : [];
+    for (const rawLvl of [...staffLevels, ...(session.assignedLevels || [])]) {
+      const parsed = parseLevelKey(String(rawLvl ?? ""));
+      if (parsed && levelsConfig[parsed]?.enabled !== false) found.add(parsed);
+    }
+    for (const alloc of allocationsList) {
+      const aTid = norm(String(alloc.teacherId ?? ""));
+      const aTname = norm(String(alloc.teacherName ?? ""));
+      const matchedId = norm(String(matchedStaffRecord?.id ?? teacherId ?? ""));
+      const matchedName = norm(String(matchedStaffRecord?.name ?? teacherName ?? ""));
+      if (!(matchedId && aTid === matchedId) && !(matchedName && aTname === matchedName)) {
+        continue;
+      }
+      const parsed =
+        parseLevelKey(String(alloc.level ?? "")) ||
+        parseLevelKey(String(alloc.classStream ?? ""));
+      if (parsed && levelsConfig[parsed]?.enabled !== false) found.add(parsed);
+    }
+    for (const cName of teacherAssignedClasses) {
+      const clsMatch = classesList.find((c) => norm(c.name) === norm(cName));
+      if (clsMatch && levelsConfig[clsMatch.level]?.enabled !== false) {
+        found.add(clsMatch.level);
+      } else {
+        const inferred = parseLevelKey(cName);
+        if (inferred && levelsConfig[inferred]?.enabled !== false) found.add(inferred);
+      }
+    }
+    if (found.size === 0) {
+      (Object.keys(LEVEL_LABELS) as LevelKey[]).forEach((k) => {
+        if (levelsConfig[k]?.enabled) found.add(k);
+      });
+    }
+    return Array.from(found);
+  }, [
+    matchedStaffRecord,
+    session.assignedLevels,
+    allocationsList,
+    teacherId,
+    teacherName,
+    teacherAssignedClasses,
+    classesList,
+    levelsConfig,
+  ]);
+
+  useEffect(() => {
+    if (registeredLevels.length > 0 && !registeredLevels.includes(selectedLevel)) {
+      setSelectedLevel(registeredLevels[0]);
+    }
+  }, [registeredLevels, selectedLevel]);
+
+  useEffect(() => {
+    if (assignedClassSubjectOptions.length === 0) {
+      setSelectedClass("");
+      setSelectedSubjectId("");
+      return;
+    }
+    const stillValid = assignedClassSubjectOptions.some(
+      (opt) =>
+        norm(opt.className) === norm(selectedClass) &&
+        opt.subjectId === selectedSubjectId
+    );
+    if (!stillValid) {
+      setSelectedClass(assignedClassSubjectOptions[0].className);
+      setSelectedSubjectId(assignedClassSubjectOptions[0].subjectId);
+    }
+  }, [assignedClassSubjectOptions, selectedClass, selectedSubjectId]);
+
   useEffect(() => {
     activeSubjectIdRef.current = activeSubject?.id || "";
   }, [activeSubject]);
@@ -1354,14 +1630,14 @@ export default function TeacherRegisteringMarks({
     return 2;
   }, [levelsConfig, selectedLevel]);
 
+  const activeLevelLabels = useMemo<AssessmentLabelPair>(
+    () => levelLabelsMap[selectedLevel] || DEFAULT_LEVEL_LABELS[selectedLevel],
+    [levelLabelsMap, selectedLevel]
+  );
+
   const dynamicColumns = useMemo(
-    () =>
-      buildColumnsForMidtermCount(midtermCountForLevel, {
-        testLabel: t.testLabel,
-        midtermLabel: t.midtermLabel,
-        examLabel: t.examLabel,
-      }),
-    [midtermCountForLevel, t.testLabel, t.midtermLabel, t.examLabel]
+    () => buildColumnsForMidtermCount(midtermCountForLevel, activeLevelLabels),
+    [midtermCountForLevel, activeLevelLabels]
   );
 
   const classStudents = useMemo(() => {
@@ -1370,14 +1646,10 @@ export default function TeacherRegisteringMarks({
       .filter((st) => studentMatchesSelectedClass(st, selectedClass, selectedLevel))
       .slice()
       .sort((a, b) =>
-        String(a.fullName || "").localeCompare(
-          String(b.fullName || ""),
-          undefined,
-          {
-            sensitivity: "base",
-            numeric: true,
-          }
-        )
+        String(a.fullName || "").localeCompare(String(b.fullName || ""), undefined, {
+          sensitivity: "base",
+          numeric: true,
+        })
       );
   }, [studentsList, selectedClass, selectedLevel]);
 
@@ -1393,20 +1665,34 @@ export default function TeacherRegisteringMarks({
     if (!selectedClass || !activeSubject) {
       setGridScores({});
       setInputDrafts({});
+      setSentColumns({});
+      setOpenMissingColKey(null);
+      setExpandedStudentId(null);
       setCellAlerts({});
       setHasUnsavedDraft(false);
+      setIsRecoveredDraft(false);
       setPendingAction(null);
-      setRecentSnapshot(null);
+      setPendingSendCol(null);
       hydratedContextRef.current = "";
       return;
     }
-    if (hydratedContextRef.current === contextKey) {
-      return;
-    }
+    if (hydratedContextRef.current === contextKey) return;
     hydratedContextRef.current = contextKey;
     setCellAlerts({});
-    setHasUnsavedDraft(false);
+    setOpenMissingColKey(null);
+    setExpandedStudentId(null);
     setPendingAction(null);
+    setPendingSendCol(null);
+
+    const sentKey = getSentColsStorageKey(selectedClass, activeSubject.id, activeTerm);
+    let loadedSent: Record<string, boolean> = {};
+    if (typeof window !== "undefined") {
+      try {
+        const rawSent = localStorage.getItem(sentKey);
+        if (rawSent) loadedSent = JSON.parse(rawSent) || {};
+      } catch {}
+    }
+    setSentColumns(loadedSent);
 
     const existing = marksList.find(
       (m) =>
@@ -1416,43 +1702,62 @@ export default function TeacherRegisteringMarks({
         norm(m.term || activeTerm) === norm(activeTerm)
     );
 
-    const nextGrid: Record<string, Record<string, CellScore>> = {};
-    const nextDrafts: Record<string, string> = {};
+    const baseGrid: Record<string, Record<string, CellScore>> = {};
+    const baseDrafts: Record<string, string> = {};
     for (const stu of classStudents) {
-      nextGrid[stu.id] = {};
+      baseGrid[stu.id] = {};
       for (const col of dynamicColumns) {
         const savedSlot = existing?.slots?.[col.key];
         const cell: CellScore = savedSlot
-          ? {
-              value: savedSlot.value ?? null,
-              absent: Boolean(savedSlot.absent),
-            }
+          ? { value: savedSlot.value ?? null, absent: Boolean(savedSlot.absent) }
           : { value: null, absent: false };
-        nextGrid[stu.id][col.key] = cell;
-        nextDrafts[`${stu.id}__${col.key}`] = cell.absent
+        baseGrid[stu.id][col.key] = cell;
+        baseDrafts[`${stu.id}__${col.key}`] = cell.absent
           ? t.absLabel
           : cell.value !== null && cell.value !== undefined
           ? String(cell.value)
           : "";
       }
     }
-    setGridScores(nextGrid);
-    setInputDrafts(nextDrafts);
 
+    const autoKey = getAutoDraftStorageKey(selectedClass, activeSubject.id, activeTerm);
+    let recovered: MarksSnapshot | null = null;
     if (typeof window !== "undefined") {
-      const snapKey = `school_recent_marks_${schoolId}_${selectedClass}_${activeSubject.id}_${activeTerm}`;
-      const savedSnap = localStorage.getItem(snapKey);
-      if (savedSnap) {
+      const rawAuto =
+        localStorage.getItem(autoKey) || sessionStorage.getItem(autoKey);
+      if (rawAuto) {
         try {
-          const parsedSnap = normalizeSnapshot(JSON.parse(savedSnap));
-          if (parsedSnap) {
-            setRecentSnapshot(parsedSnap);
-            return;
-          }
+          recovered = normalizeSnapshot(JSON.parse(rawAuto));
         } catch {}
       }
     }
-    setRecentSnapshot(captureSnapshot(nextGrid, nextDrafts));
+
+    if (recovered) {
+      const mergedGrid: Record<string, Record<string, CellScore>> = {};
+      const mergedDrafts: Record<string, string> = {};
+      for (const stu of classStudents) {
+        mergedGrid[stu.id] = {};
+        for (const col of dynamicColumns) {
+          const recCell = recovered.gridScores[stu.id]?.[col.key];
+          mergedGrid[stu.id][col.key] = recCell || baseGrid[stu.id][col.key];
+          const key = `${stu.id}__${col.key}`;
+          mergedDrafts[key] =
+            recovered.inputDrafts[key] !== undefined
+              ? recovered.inputDrafts[key]
+              : baseDrafts[key];
+        }
+      }
+      setGridScores(mergedGrid);
+      setInputDrafts(mergedDrafts);
+      setHasUnsavedDraft(true);
+      setIsRecoveredDraft(true);
+      return;
+    }
+
+    setGridScores(baseGrid);
+    setInputDrafts(baseDrafts);
+    setHasUnsavedDraft(false);
+    setIsRecoveredDraft(false);
   }, [
     contextKey,
     selectedClass,
@@ -1461,35 +1766,205 @@ export default function TeacherRegisteringMarks({
     dynamicColumns,
     marksList,
     activeTerm,
-    schoolId,
     t.absLabel,
-    captureSnapshot,
+    getAutoDraftStorageKey,
+    getSentColsStorageKey,
   ]);
 
-  const ensureUnlocked = useCallback(
-    (cellKey?: string) => {
-      if (isMarksBlocked) {
-        if (cellKey) {
-          showCellAlert(cellKey, t.marksBlockedErr);
+  const columnAnalysis = useMemo(() => {
+    const stats: Record<
+      string,
+      {
+        enteredCount: number;
+        absentCount: number;
+        missingStudents: string[];
+        maxPerStudent: number;
+        avgScore: number;
+        avgOf100: number;
+      }
+    > = {};
+    for (const col of dynamicColumns) {
+      const maxPerStudent = activeSubject
+        ? getColumnMaxMarks(activeSubject, col, dynamicColumns.length)
+        : 20;
+      let enteredCount = 0;
+      let absentCount = 0;
+      let totalEarned = 0;
+      const missingStudents: string[] = [];
+
+      for (const stu of classStudents) {
+        const cell = gridScores[stu.id]?.[col.key];
+        if (cell?.absent) {
+          absentCount++;
+        } else if (cell && typeof cell.value === "number" && cell.value > 0) {
+          enteredCount++;
+          totalEarned += cell.value;
         } else {
-          notify("err", t.marksBlockedErr);
+          missingStudents.push(stu.fullName);
         }
+      }
+
+      const avgScore =
+        enteredCount > 0 ? Math.round((totalEarned / enteredCount) * 100) / 100 : 0;
+      const avgOf100 =
+        enteredCount > 0 && maxPerStudent > 0
+          ? Math.round(((avgScore / maxPerStudent) * 100) * 100) / 100
+          : 0;
+      stats[col.key] = {
+        enteredCount,
+        absentCount,
+        missingStudents,
+        maxPerStudent,
+        avgScore,
+        avgOf100,
+      };
+    }
+    return stats;
+  }, [classStudents, dynamicColumns, gridScores, activeSubject]);
+
+  useEffect(() => {
+    if (!selectedClass || !activeSubject || classStudents.length === 0) return;
+    let changed = false;
+    const nextSent: Record<string, boolean> = { ...sentColumns };
+    for (const col of dynamicColumns) {
+      const missingCount = columnAnalysis[col.key]?.missingStudents.length ?? 0;
+      if (nextSent[col.key] && missingCount > 0) {
+        nextSent[col.key] = false;
+        changed = true;
+      }
+    }
+    if (changed) {
+      setSentColumns(nextSent);
+      safeSetLocalStorage(
+        getSentColsStorageKey(selectedClass, activeSubject.id, activeTerm),
+        JSON.stringify(nextSent)
+      );
+    }
+  }, [
+    selectedClass,
+    activeSubject,
+    classStudents.length,
+    dynamicColumns,
+    columnAnalysis,
+    sentColumns,
+    getSentColsStorageKey,
+    activeTerm,
+  ]);
+
+  const isColumnLocked = useCallback(
+    (colKey: string) => Boolean(sentColumns[colKey]) && !isSubjectEditApproved,
+    [sentColumns, isSubjectEditApproved]
+  );
+
+  const ensureColumnEditable = useCallback(
+    (colKey: string, cellKey?: string) => {
+      if (isColumnLocked(colKey)) {
+        if (cellKey) showCellAlert(cellKey, t.columnBlockedErr);
+        else notify("err", t.columnBlockedErr);
         return false;
       }
       return true;
     },
-    [isMarksBlocked, showCellAlert, notify, t.marksBlockedErr]
+    [isColumnLocked, showCellAlert, notify, t.columnBlockedErr]
+  );
+
+  const requestSendColumn = useCallback(
+    (col: DynamicColumnDef) => {
+      if (isColumnLocked(col.key)) return;
+      const missingCount = columnAnalysis[col.key]?.missingStudents.length ?? 0;
+      if (missingCount > 0) {
+        setOpenMissingColKey(col.key);
+        notify("err", `${t.sendBlockedMissingErr} (${missingCount})`);
+        return;
+      }
+      setPendingSendCol(col);
+    },
+    [isColumnLocked, columnAnalysis, notify, t.sendBlockedMissingErr]
   );
 
   const handleSaveDraft = useCallback(() => {
-    if (!selectedClass || !activeSubject || typeof window === "undefined")
-      return;
+    if (!selectedClass || !activeSubject || typeof window === "undefined") return;
     const snap = captureSnapshot(gridScores, inputDrafts);
     saveRecentSnapshotToStorage(snap);
-    const nowIso = new Date().toISOString();
+    flushAutoDraftNow(gridScores, inputDrafts);
+    setHasUnsavedDraft(false);
+    setIsRecoveredDraft(false);
+    notify("ok", t.draftSavedOk);
+  }, [
+    selectedClass,
+    activeSubject,
+    captureSnapshot,
+    gridScores,
+    inputDrafts,
+    saveRecentSnapshotToStorage,
+    flushAutoDraftNow,
+    notify,
+    t.draftSavedOk,
+  ]);
 
-    const updatedRecords: MarkRecord[] = classStudents.map((stu) =>
-      buildLinkedMarkPayload({
+  const handleConfirmSendColumn = useCallback(() => {
+    if (!pendingSendCol || !selectedClass || !activeSubject) return;
+    const missingCount =
+      columnAnalysis[pendingSendCol.key]?.missingStudents.length ?? 0;
+    if (missingCount > 0) {
+      setPendingSendCol(null);
+      setOpenMissingColKey(pendingSendCol.key);
+      notify("err", `${t.sendBlockedMissingErr} (${missingCount})`);
+      return;
+    }
+
+    const colToSend = pendingSendCol;
+    setPendingSendCol(null);
+
+    const nextSent = { ...sentColumns, [colToSend.key]: true };
+    setSentColumns(nextSent);
+    safeSetLocalStorage(
+      getSentColsStorageKey(selectedClass, activeSubject.id, activeTerm),
+      JSON.stringify(nextSent)
+    );
+
+    // Consume approval strictly for this class & subject so re-sent columns lock again
+    if (
+      currentSubjectEditRequest &&
+      currentSubjectEditRequest.status === "approved" &&
+      consumedApprovalKey
+    ) {
+      const nextConsumed = {
+        ...consumedApprovalIds,
+        [consumedApprovalKey]: true,
+      };
+      setConsumedApprovalIds(nextConsumed);
+      safeSetLocalStorage(
+        getConsumedApprovalsKey(),
+        JSON.stringify(nextConsumed)
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingRecordMap = new Map<string, MarkRecord>();
+    for (const m of marksList) {
+      if (
+        norm(m.classStream) === norm(selectedClass) &&
+        (m.subjectId === activeSubject.id ||
+          norm(m.subjectName) === norm(activeSubject.name)) &&
+        norm(m.term || activeTerm) === norm(activeTerm)
+      ) {
+        existingRecordMap.set(m.studentId, m);
+      }
+    }
+
+    const updatedRecords: MarkRecord[] = classStudents.map((stu) => {
+      const prevSlots = existingRecordMap.get(stu.id)?.slots || {};
+      const mergedSlots: Record<string, CellScore> = { ...prevSlots };
+      for (const col of dynamicColumns) {
+        if (nextSent[col.key]) {
+          mergedSlots[col.key] = gridScores[stu.id]?.[col.key] || {
+            value: null,
+            absent: false,
+          };
+        }
+      }
+      return buildLinkedMarkPayload({
         schoolId,
         studentId: stu.id,
         subjectId: activeSubject.id,
@@ -1498,11 +1973,11 @@ export default function TeacherRegisteringMarks({
         level: selectedLevel,
         term: activeTerm,
         academicYear,
-        slots: gridScores[stu.id] || {},
+        slots: mergedSlots,
         midtermCountForLevel,
         updatedAt: nowIso,
-      })
-    );
+      });
+    });
 
     setMarksList((prev) => {
       const filtered = prev.filter(
@@ -1515,66 +1990,89 @@ export default function TeacherRegisteringMarks({
           )
       );
       const merged = [...filtered, ...updatedRecords];
-      localStorage.setItem(`school_marks_${schoolId}`, JSON.stringify(merged));
+      safeSetLocalStorage(`school_marks_${schoolId}`, JSON.stringify(merged));
       window.dispatchEvent(new Event("marksUpdated"));
       window.dispatchEvent(new Event("schoolSettingsUpdated"));
       return merged;
     });
-    setHasUnsavedDraft(false);
-    notify("ok", t.draftSavedOk);
+
+    saveRecentSnapshotToStorage(captureSnapshot(gridScores, inputDrafts));
+    notify("ok", `${colToSend.label}: ${t.columnSentOk}`);
   }, [
+    pendingSendCol,
     selectedClass,
     activeSubject,
-    captureSnapshot,
-    gridScores,
-    inputDrafts,
-    saveRecentSnapshotToStorage,
+    columnAnalysis,
+    notify,
+    t.sendBlockedMissingErr,
+    t.columnSentOk,
+    sentColumns,
+    getSentColsStorageKey,
+    activeTerm,
+    currentSubjectEditRequest,
+    consumedApprovalKey,
+    consumedApprovalIds,
+    getConsumedApprovalsKey,
+    marksList,
     classStudents,
+    dynamicColumns,
+    gridScores,
     schoolId,
     selectedLevel,
-    activeTerm,
     academicYear,
     midtermCountForLevel,
-    notify,
-    t.draftSavedOk,
+    captureSnapshot,
+    inputDrafts,
+    saveRecentSnapshotToStorage,
   ]);
 
-  const handleRetrieveRecentMarks = useCallback(() => {
-    if (!ensureUnlocked()) return;
-    let sourceSnap = recentSnapshot;
-    if (
-      !sourceSnap &&
-      typeof window !== "undefined" &&
-      selectedClass &&
-      activeSubject
-    ) {
-      const snapKey = `school_recent_marks_${schoolId}_${selectedClass}_${activeSubject.id}_${activeTerm}`;
-      const raw = localStorage.getItem(snapKey);
-      if (raw) {
-        try {
-          sourceSnap = normalizeSnapshot(JSON.parse(raw));
-        } catch {}
-      }
-    }
-    if (!sourceSnap) {
-      notify("err", t.noRecentMarksErr);
+  const handleSubmitSubjectEditRequest = useCallback(() => {
+    if (!selectedClass || !activeSubject) return;
+    const trimmed = requestEditReason.trim();
+    if (!trimmed) {
+      notify("err", t.requestReasonRequiredErr);
       return;
     }
-    setGridScores(JSON.parse(JSON.stringify(sourceSnap.gridScores || {})));
-    setInputDrafts({ ...(sourceSnap.inputDrafts || {}) });
-    setCellAlerts({});
-    setHasUnsavedDraft(true);
-    notify("ok", t.recentMarksRetrievedOk);
+    const newReq: MarkEditRequest = {
+      id: `req_${schoolId}_${teacherKey}_${norm(selectedClass)}_${activeSubject.id}_${norm(
+        activeTerm
+      )}_${Date.now()}`,
+      schoolId,
+      teacherId: teacherId || teacherKey,
+      teacherName: teacherName || teacherId || "Teacher",
+      term: activeTerm,
+      academicYear,
+      classStream: selectedClass,
+      subjectId: activeSubject.id,
+      subjectName: activeSubject.name,
+      reason: trimmed,
+      status: "pending",
+      requestedAt: new Date().toISOString(),
+    };
+    const updated = [...editRequests, newReq];
+    setEditRequests(updated);
+    safeSetLocalStorage(
+      `school_mark_edit_requests_${schoolId}`,
+      JSON.stringify(updated)
+    );
+    window.dispatchEvent(new Event("markEditRequestsUpdated"));
+    setRequestEditReason("");
+    setShowRequestEditModal(false);
+    notify("ok", t.requestSentOk);
   }, [
-    ensureUnlocked,
-    recentSnapshot,
     selectedClass,
     activeSubject,
+    requestEditReason,
     schoolId,
+    teacherKey,
     activeTerm,
+    academicYear,
+    teacherId,
+    teacherName,
+    editRequests,
     notify,
-    t.noRecentMarksErr,
-    t.recentMarksRetrievedOk,
+    t.requestReasonRequiredErr,
+    t.requestSentOk,
   ]);
 
   const handleCellChange = (
@@ -1583,57 +2081,53 @@ export default function TeacherRegisteringMarks({
     rawVal: string
   ) => {
     const draftKey = `${studentId}__${col.key}`;
-    if (!ensureUnlocked(draftKey) || !activeSubject) return;
-    const maxAllowed = getColumnMaxMarks(
-      activeSubject,
-      col,
-      dynamicColumns.length
-    );
+    if (!ensureColumnEditable(col.key, draftKey) || !activeSubject) return;
+    const maxAllowed = getColumnMaxMarks(activeSubject, col, dynamicColumns.length);
     const trimmed = rawVal.trim();
+
     if (trimmed === "") {
-      if (!hasUnsavedDraft) {
-        saveRecentSnapshotToStorage(captureSnapshot(gridScores, inputDrafts));
-      }
+      const nextDrafts = { ...inputDrafts, [draftKey]: "" };
+      const nextGrid = {
+        ...gridScores,
+        [studentId]: {
+          ...(gridScores[studentId] || {}),
+          [col.key]: { value: null, absent: false },
+        },
+      };
       setCellAlerts((prev) => {
         if (!prev[draftKey]) return prev;
         const nextA = { ...prev };
         delete nextA[draftKey];
         return nextA;
       });
-      setInputDrafts((prev) => ({ ...prev, [draftKey]: "" }));
-      setGridScores((prev) => ({
-        ...prev,
-        [studentId]: {
-          ...(prev[studentId] || {}),
-          [col.key]: { value: null, absent: false },
-        },
-      }));
+      setInputDrafts(nextDrafts);
+      setGridScores(nextGrid);
       setHasUnsavedDraft(true);
+      flushAutoDraftNow(nextGrid, nextDrafts);
       return;
     }
+
     const upper = trimmed.toUpperCase();
     if (upper === "ABS" || upper === "N/A") {
-      if (!hasUnsavedDraft) {
-        saveRecentSnapshotToStorage(captureSnapshot(gridScores, inputDrafts));
-      }
-      setInputDrafts((prev) => ({ ...prev, [draftKey]: t.absLabel }));
-      setGridScores((prev) => ({
-        ...prev,
+      const nextDrafts = { ...inputDrafts, [draftKey]: t.absLabel };
+      const nextGrid = {
+        ...gridScores,
         [studentId]: {
-          ...(prev[studentId] || {}),
+          ...(gridScores[studentId] || {}),
           [col.key]: { value: null, absent: true },
         },
-      }));
+      };
+      setInputDrafts(nextDrafts);
+      setGridScores(nextGrid);
       setHasUnsavedDraft(true);
+      flushAutoDraftNow(nextGrid, nextDrafts);
       return;
     }
-    if (!/^\d*\.?\d*$/.test(trimmed)) {
-      return;
-    }
+
+    if (!/^\d*\.?\d*$/.test(trimmed)) return;
     const numeric = Number(trimmed);
-    if (Number.isNaN(numeric)) {
-      return;
-    }
+    if (Number.isNaN(numeric)) return;
+
     if (trimmed === "0" || (numeric === 0 && !trimmed.includes("."))) {
       showCellAlert(draftKey, t.errZeroNotAllowed);
       return;
@@ -1645,25 +2139,26 @@ export default function TeacherRegisteringMarks({
       );
       return;
     }
-    if (!hasUnsavedDraft) {
-      saveRecentSnapshotToStorage(captureSnapshot(gridScores, inputDrafts));
-    }
+
     setCellAlerts((prev) => {
       if (!prev[draftKey]) return prev;
       const nextA = { ...prev };
       delete nextA[draftKey];
       return nextA;
     });
-    setInputDrafts((prev) => ({ ...prev, [draftKey]: trimmed }));
+    const nextDrafts = { ...inputDrafts, [draftKey]: trimmed };
+    setInputDrafts(nextDrafts);
     if (!trimmed.endsWith(".")) {
-      setGridScores((prev) => ({
-        ...prev,
+      const nextGrid = {
+        ...gridScores,
         [studentId]: {
-          ...(prev[studentId] || {}),
+          ...(gridScores[studentId] || {}),
           [col.key]: { value: numeric, absent: false },
         },
-      }));
+      };
+      setGridScores(nextGrid);
       setHasUnsavedDraft(true);
+      flushAutoDraftNow(nextGrid, nextDrafts);
     }
   };
 
@@ -1672,11 +2167,10 @@ export default function TeacherRegisteringMarks({
     rawText: string,
     startStudentIdx: number
   ) => {
-    const firstKey =
-      classStudents[startStudentIdx]
-        ? `${classStudents[startStudentIdx].id}__${col.key}`
-        : undefined;
-    if (!ensureUnlocked(firstKey) || !activeSubject) return;
+    const firstKey = classStudents[startStudentIdx]
+      ? `${classStudents[startStudentIdx].id}__${col.key}`
+      : undefined;
+    if (!ensureColumnEditable(col.key, firstKey) || !activeSubject) return;
     const rows = rawText
       .split(/\r?\n/)
       .map((r) => r.split("\t")[0].trim())
@@ -1685,18 +2179,12 @@ export default function TeacherRegisteringMarks({
       notify("err", t.errClipboardEmpty);
       return;
     }
-    saveRecentSnapshotToStorage(captureSnapshot(gridScores, inputDrafts));
-    const maxAllowed = getColumnMaxMarks(
-      activeSubject,
-      col,
-      dynamicColumns.length
-    );
+    const maxAllowed = getColumnMaxMarks(activeSubject, col, dynamicColumns.length);
     let skippedZeroOrOver = 0;
     let pastedCount = 0;
-    const nextGrid: Record<string, Record<string, CellScore>> = {
-      ...gridScores,
-    };
+    const nextGrid: Record<string, Record<string, CellScore>> = { ...gridScores };
     const nextDrafts: Record<string, string> = { ...inputDrafts };
+
     rows.forEach((rawLine, offset) => {
       const targetIdx = startStudentIdx + offset;
       if (targetIdx >= classStudents.length) return;
@@ -1732,9 +2220,12 @@ export default function TeacherRegisteringMarks({
       nextDrafts[key] = String(num);
       pastedCount++;
     });
+
     setGridScores(nextGrid);
     setInputDrafts(nextDrafts);
     setHasUnsavedDraft(true);
+    flushAutoDraftNow(nextGrid, nextDrafts);
+
     if (skippedZeroOrOver > 0) {
       notify(
         "ok",
@@ -1764,25 +2255,27 @@ export default function TeacherRegisteringMarks({
     col: DynamicColumnDef
   ) => {
     const draftKey = `${studentId}__${col.key}`;
-    if (!ensureUnlocked(draftKey)) return;
-    saveRecentSnapshotToStorage(captureSnapshot(gridScores, inputDrafts));
+    if (!ensureColumnEditable(col.key, draftKey)) return;
     const current = gridScores[studentId]?.[col.key] || {
       value: null,
       absent: false,
     };
     const nextAbsent = !current.absent;
-    setInputDrafts((prev) => ({
-      ...prev,
+    const nextDrafts = {
+      ...inputDrafts,
       [draftKey]: nextAbsent ? t.absLabel : "",
-    }));
-    setGridScores((prev) => ({
-      ...prev,
+    };
+    const nextGrid = {
+      ...gridScores,
       [studentId]: {
-        ...(prev[studentId] || {}),
+        ...(gridScores[studentId] || {}),
         [col.key]: { value: null, absent: nextAbsent },
       },
-    }));
+    };
+    setInputDrafts(nextDrafts);
+    setGridScores(nextGrid);
     setHasUnsavedDraft(true);
+    flushAutoDraftNow(nextGrid, nextDrafts);
   };
 
   const handleKeyDownCell = (
@@ -1806,37 +2299,22 @@ export default function TeacherRegisteringMarks({
 
   const clearColumnDraftValues = useCallback(
     (col: DynamicColumnDef, message: string) => {
-      saveRecentSnapshotToStorage(captureSnapshot(gridScores, inputDrafts));
-      setGridScores((prevGrid) => {
-        const nextGrid: Record<string, Record<string, CellScore>> = {
-          ...prevGrid,
+      const nextGrid: Record<string, Record<string, CellScore>> = { ...gridScores };
+      const nextDrafts: Record<string, string> = { ...inputDrafts };
+      for (const stu of classStudents) {
+        nextGrid[stu.id] = {
+          ...(nextGrid[stu.id] || {}),
+          [col.key]: { value: null, absent: false },
         };
-        for (const stu of classStudents) {
-          nextGrid[stu.id] = {
-            ...(nextGrid[stu.id] || {}),
-            [col.key]: { value: null, absent: false },
-          };
-        }
-        return nextGrid;
-      });
-      setInputDrafts((prevDrafts) => {
-        const nextDrafts: Record<string, string> = { ...prevDrafts };
-        for (const stu of classStudents) {
-          nextDrafts[`${stu.id}__${col.key}`] = "";
-        }
-        return nextDrafts;
-      });
+        nextDrafts[`${stu.id}__${col.key}`] = "";
+      }
+      setGridScores(nextGrid);
+      setInputDrafts(nextDrafts);
       setHasUnsavedDraft(true);
+      flushAutoDraftNow(nextGrid, nextDrafts);
       notify("ok", message);
     },
-    [
-      saveRecentSnapshotToStorage,
-      captureSnapshot,
-      gridScores,
-      inputDrafts,
-      classStudents,
-      notify,
-    ]
+    [gridScores, inputDrafts, classStudents, flushAutoDraftNow, notify]
   );
 
   const getColumnLines = useCallback(
@@ -1845,8 +2323,7 @@ export default function TeacherRegisteringMarks({
         const cell = gridScores[stu.id]?.[col.key];
         if (!cell) return "";
         if (cell.absent) return t.absLabel;
-        if (cell.value !== null && cell.value !== undefined)
-          return String(cell.value);
+        if (cell.value !== null && cell.value !== undefined) return String(cell.value);
         return inputDrafts[`${stu.id}__${col.key}`] || "";
       }),
     [classStudents, gridScores, inputDrafts, t.absLabel]
@@ -1884,7 +2361,9 @@ export default function TeacherRegisteringMarks({
     type: "copy" | "cut" | "clear",
     col: DynamicColumnDef
   ) => {
-    if ((type === "cut" || type === "clear") && !ensureUnlocked()) return;
+    if ((type === "cut" || type === "clear") && !ensureColumnEditable(col.key)) {
+      return;
+    }
     setPendingAction({ type, col });
   };
 
@@ -1892,72 +2371,10 @@ export default function TeacherRegisteringMarks({
     if (!pendingAction) return;
     const action = pendingAction;
     setPendingAction(null);
-    if (action.type === "copy") {
-      await executeCopyColumn(action.col);
-    } else if (action.type === "cut") {
-      await executeCutColumn(action.col);
-    } else if (action.type === "clear") {
-      executeClearColumn(action.col);
-    }
+    if (action.type === "copy") await executeCopyColumn(action.col);
+    else if (action.type === "cut") await executeCutColumn(action.col);
+    else if (action.type === "clear") executeClearColumn(action.col);
   };
-
-  const columnAnalysis = useMemo(() => {
-    const stats: Record<
-      string,
-      {
-        enteredCount: number;
-        absentCount: number;
-        maxPerStudent: number;
-        completionPct: number;
-        avgScore: number;
-        avgOf100: number;
-      }
-    > = {};
-    const totalLearners = classStudents.length;
-    for (const col of dynamicColumns) {
-      const maxPerStudent = activeSubject
-        ? getColumnMaxMarks(activeSubject, col, dynamicColumns.length)
-        : 20;
-      let enteredCount = 0;
-      let absentCount = 0;
-      let totalEarned = 0;
-      for (const stu of classStudents) {
-        const cell = gridScores[stu.id]?.[col.key];
-        if (cell?.absent) {
-          absentCount++;
-        } else if (
-          cell &&
-          typeof cell.value === "number" &&
-          cell.value > 0
-        ) {
-          enteredCount++;
-          totalEarned += cell.value;
-        }
-      }
-      const accountedLearners = enteredCount + absentCount;
-      const completionPct =
-        totalLearners > 0
-          ? Math.round((accountedLearners / totalLearners) * 1000) / 10
-          : 0;
-      const avgScore =
-        enteredCount > 0
-          ? Math.round((totalEarned / enteredCount) * 100) / 100
-          : 0;
-      const avgOf100 =
-        enteredCount > 0 && maxPerStudent > 0
-          ? Math.round(((avgScore / maxPerStudent) * 100) * 100) / 100
-          : 0;
-      stats[col.key] = {
-        enteredCount,
-        absentCount,
-        maxPerStudent,
-        completionPct,
-        avgScore,
-        avgOf100,
-      };
-    }
-    return stats;
-  }, [classStudents, dynamicColumns, gridScores, activeSubject]);
 
   const completionBoxes = useMemo(() => {
     const optionsToEvaluate =
@@ -2001,20 +2418,14 @@ export default function TeacherRegisteringMarks({
           const cell = isCurrentActive
             ? gridScores[stu.id]?.[col.key]
             : savedRecord?.slots?.[col.key];
-          if (isCellAccounted(cell)) {
-            totalAccountedCells++;
-          }
+          if (isCellAccounted(cell)) totalAccountedCells++;
         }
       }
       const rate =
         totalExpectedCells > 0
           ? Math.round((totalAccountedCells / totalExpectedCells) * 1000) / 10
           : 0;
-      return {
-        key: col.key,
-        label: col.label,
-        rate,
-      };
+      return { key: col.key, label: col.label, rate };
     });
   }, [
     assignedClassSubjectOptions,
@@ -2030,24 +2441,22 @@ export default function TeacherRegisteringMarks({
   ]);
 
   const activeSelectValue =
-    selectedClass && selectedSubjectId
-      ? `${selectedClass}__${selectedSubjectId}`
-      : "";
+    selectedClass && selectedSubjectId ? `${selectedClass}__${selectedSubjectId}` : "";
+  const anyColumnSent = Object.values(sentColumns).some(Boolean);
 
   return (
-    <div className="space-y-3 rounded-3xl bg-gradient-to-br from-sky-300 via-sky-200 to-cyan-200 p-3 sm:p-4 border-2 border-sky-500/80 shadow-inner">
+    <div className="space-y-3 rounded-3xl bg-gradient-to-br from-sky-300 via-sky-200 to-cyan-200 p-2.5 sm:p-4 border-2 border-sky-500/80 shadow-inner">
       {/* LEVEL & ASSIGNED CLASS + SUBJECT DROPDOWN */}
-      <div className="bg-sky-200/85 rounded-3xl border-2 border-slate-900 p-4 shadow-sm space-y-2.5">
+      <div className="bg-sky-200/85 rounded-3xl border-2 border-slate-900 p-3.5 sm:p-4 shadow-sm space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-black uppercase text-slate-950">
+            <h2 className="text-sm sm:text-base font-black uppercase text-slate-950">
               {t.headingPrefix} ({activeTerm} • {academicYear})
             </h2>
             <p className="text-xs font-medium text-slate-800">
               {t.subtitlePrefix} <strong>{session.schoolName}</strong>{" "}
               {t.subtitleMiddle}
-              {midtermCountForLevel} {t.subtitleSuffix}{" "}
-              {LEVEL_LABELS[selectedLevel]}).
+              {midtermCountForLevel} {t.subtitleSuffix} {LEVEL_LABELS[selectedLevel]}).
             </p>
           </div>
           {registeredLevels.length > 1 && (
@@ -2072,39 +2481,61 @@ export default function TeacherRegisteringMarks({
             </div>
           )}
         </div>
-        <div className="space-y-1 pt-0.5">
-          <label
-            htmlFor="teacher-assigned-class-subject-select"
-            className="block text-[10px] font-black uppercase text-sky-950"
-          >
-            {t.selectClassSubjectLabel}
-          </label>
-          {assignedClassSubjectOptions.length === 0 ? (
-            <div className="text-xs font-bold text-amber-950 bg-amber-100 border border-amber-400 rounded-xl px-3 py-1.5 w-fit">
-              {t.noAssignedClassSubject} {LEVEL_LABELS[selectedLevel]}.
-            </div>
-          ) : (
-            <select
-              id="teacher-assigned-class-subject-select"
-              value={activeSelectValue}
-              onChange={(e) => {
-                const [clsName, subId] = e.target.value.split("__");
-                setSelectedClass(clsName || "");
-                setSelectedSubjectId(subId || "");
-              }}
-              className="w-fit min-w-[220px] max-w-xs px-3 py-2 rounded-xl border-2 border-slate-900 bg-slate-950 text-amber-300 text-xs font-black shadow cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-600"
+        <div className="flex flex-wrap items-end justify-between gap-3 pt-0.5">
+          <div className="space-y-1">
+            <label
+              htmlFor="teacher-assigned-class-subject-select"
+              className="block text-[10px] font-black uppercase text-sky-950"
             >
-              {assignedClassSubjectOptions.map((opt) => (
-                <option
-                  key={opt.optionKey}
-                  value={opt.optionKey}
-                  className="bg-slate-900 text-white font-bold"
+              {t.selectClassSubjectLabel}
+            </label>
+            {assignedClassSubjectOptions.length === 0 ? (
+              <div className="text-xs font-bold text-amber-950 bg-amber-100 border border-amber-400 rounded-xl px-3 py-1.5 w-fit">
+                {t.noAssignedClassSubject} {LEVEL_LABELS[selectedLevel]}.
+              </div>
+            ) : (
+              <select
+                id="teacher-assigned-class-subject-select"
+                value={activeSelectValue}
+                onChange={(e) => {
+                  const [clsName, subId] = e.target.value.split("__");
+                  setSelectedClass(clsName || "");
+                  setSelectedSubjectId(subId || "");
+                }}
+                className="w-full sm:w-fit min-w-[220px] max-w-xs px-3 py-2 rounded-xl border-2 border-slate-900 bg-slate-950 text-amber-300 text-xs font-black shadow cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              >
+                {assignedClassSubjectOptions.map((opt) => (
+                  <option
+                    key={opt.optionKey}
+                    value={opt.optionKey}
+                    className="bg-slate-900 text-white font-bold"
+                  >
+                    ({opt.className}) {opt.subjectName}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* SUBJECT-SCOPED REQUEST EDIT BAR */}
+          <div className="flex flex-wrap items-center gap-2">
+            {currentSubjectEditRequest?.status === "pending" && (
+              <span className="px-2.5 py-1 rounded-xl bg-amber-200 border border-amber-700 text-amber-950 text-[11px] font-black">
+                {t.requestPendingBadge}
+              </span>
+            )}
+            {anyColumnSent &&
+              !isSubjectEditApproved &&
+              currentSubjectEditRequest?.status !== "pending" && (
+                <button
+                  type="button"
+                  onClick={() => setShowRequestEditModal(true)}
+                  className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-black border-2 border-slate-900 shadow cursor-pointer"
                 >
-                  ({opt.className}) {opt.subjectName}
-                </option>
-              ))}
-            </select>
-          )}
+                  {t.requestEditBtn}
+                </button>
+              )}
+          </div>
         </div>
       </div>
 
@@ -2142,26 +2573,26 @@ export default function TeacherRegisteringMarks({
 
       {/* MARKS ENTRY BOX */}
       {selectedClass && activeSubject && (
-        <div className="bg-sky-200/85 rounded-3xl border-2 border-slate-900 p-4 shadow-sm space-y-3">
+        <div className="bg-sky-200/85 rounded-3xl border-2 border-slate-900 p-2.5 sm:p-4 shadow-sm space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-black uppercase text-slate-950">
-                  ({selectedClass}) {activeSubject.name} —{" "}
-                  {classStudents.length} {t.studentsCountLabel}
+                <h3 className="text-xs sm:text-sm font-black uppercase text-slate-950">
+                  ({selectedClass}) {activeSubject.name} — {classStudents.length}{" "}
+                  {t.studentsCountLabel}
                 </h3>
-                {hasUnsavedDraft && (
+                {isRecoveredDraft && (
                   <span className="px-2 py-0.5 rounded-full bg-amber-300 border border-amber-700 text-amber-950 text-[10px] font-black">
+                    {t.recoveredDraftBadge}
+                  </span>
+                )}
+                {hasUnsavedDraft && !isRecoveredDraft && (
+                  <span className="px-2 py-0.5 rounded-full bg-sky-100 border border-sky-700 text-sky-950 text-[10px] font-black">
                     {t.unsavedDraftBadge}
                   </span>
                 )}
-                {isMarksBlocked && (
-                  <span className="px-2 py-0.5 rounded-full bg-rose-200 border border-rose-700 text-rose-950 text-[10px] font-black">
-                    {t.marksBlockedBanner}
-                  </span>
-                )}
               </div>
-              <p className="text-[11px] font-semibold text-slate-800 mt-0.5">
+              <p className="text-[10px] sm:text-[11px] font-semibold text-slate-800 mt-0.5">
                 {t.gridHelpBeforeEnter}{" "}
                 <kbd className="px-1.5 py-0.5 bg-sky-300 border border-sky-500 rounded">
                   Enter
@@ -2170,44 +2601,24 @@ export default function TeacherRegisteringMarks({
                 <strong>{t.absLabel}</strong> {t.gridHelpAbsRule}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleSaveDraft}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-black border border-black shadow-sm cursor-pointer"
-              >
-                {t.saveDraftBtn}
-              </button>
-              <button
-                type="button"
-                disabled={isMarksBlocked}
-                onClick={handleRetrieveRecentMarks}
-                className="px-3.5 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-40 text-white text-xs font-black border border-slate-950 shadow-sm cursor-pointer"
-              >
-                {t.retrieveRecentBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsMarksBlocked((prev) => !prev)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-black border shadow-sm cursor-pointer ${
-                  isMarksBlocked
-                    ? "bg-rose-700 hover:bg-rose-800 text-white border-rose-950"
-                    : "bg-amber-300 hover:bg-amber-400 text-slate-950 border-slate-900"
-                }`}
-              >
-                {isMarksBlocked ? t.unblockMarksBtn : t.blockMarksBtn}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleSaveDraft}
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-black border border-black shadow-sm cursor-pointer"
+            >
+              {t.saveDraftBtn}
+            </button>
           </div>
 
+          {/* RESPONSIVE SPREADSHEET TABLE */}
           <div className="overflow-x-auto border-2 border-slate-900 rounded-2xl bg-sky-200">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full border-collapse text-left text-[10px] sm:text-xs">
               <thead>
                 <tr className="bg-slate-900 text-white">
-                  <th className="sticky left-0 z-20 bg-slate-900 p-2 border-r-2 border-slate-600 font-black w-10 text-center">
+                  <th className="sticky left-0 z-20 bg-slate-900 p-1.5 sm:p-2 border-r border-slate-600 font-black w-7 sm:w-10 text-center">
                     #
                   </th>
-                  <th className="sticky left-10 z-20 bg-slate-900 p-2 border-r-4 border-black font-black min-w-[165px] shadow-[3px_0_6px_rgba(0,0,0,0.45)]">
+                  <th className="sticky left-7 sm:left-10 z-20 bg-slate-900 p-1.5 sm:p-2 border-r-2 sm:border-r-4 border-black font-black min-w-[104px] max-w-[116px] sm:min-w-[165px] sm:max-w-none shadow-[3px_0_6px_rgba(0,0,0,0.45)]">
                     {t.learnerHeader}
                   </th>
                   {dynamicColumns.map((col) => {
@@ -2216,14 +2627,18 @@ export default function TeacherRegisteringMarks({
                       col,
                       dynamicColumns.length
                     );
+                    const locked = isColumnLocked(col.key);
+                    const missingCount =
+                      columnAnalysis[col.key]?.missingStudents.length ?? 0;
+                    const canSend = !locked && missingCount === 0;
                     return (
                       <th
                         key={col.key}
-                        className="p-2 border-r-2 border-slate-600 last:border-r-0 font-black text-center min-w-[144px] align-top"
+                        className="p-1.5 sm:p-2 border-r border-slate-600 last:border-r-0 font-black text-center min-w-[116px] sm:min-w-[152px] align-top"
                       >
                         <div className="space-y-1">
-                          <div>{col.label}</div>
-                          <div className="text-[10px] font-bold text-amber-300">
+                          <div className="truncate">{col.label}</div>
+                          <div className="text-[9px] sm:text-[10px] font-bold text-amber-300">
                             {t.maxColPrefix}
                             {colMax}
                           </div>
@@ -2231,25 +2646,50 @@ export default function TeacherRegisteringMarks({
                             <button
                               type="button"
                               onClick={() => requestColumnAction("copy", col)}
-                              className="px-1.5 py-0.5 rounded bg-indigo-200 hover:bg-indigo-300 text-indigo-950 text-[9px] font-black leading-none cursor-pointer"
+                              className="px-1 sm:px-1.5 py-0.5 rounded bg-indigo-200 hover:bg-indigo-300 text-indigo-950 text-[8px] sm:text-[9px] font-black leading-none cursor-pointer"
                             >
                               {t.copyBtn}
                             </button>
                             <button
                               type="button"
-                              disabled={isMarksBlocked}
+                              disabled={locked}
                               onClick={() => requestColumnAction("cut", col)}
-                              className="px-1.5 py-0.5 rounded bg-amber-200 hover:bg-amber-300 disabled:opacity-40 text-amber-950 text-[9px] font-black leading-none cursor-pointer"
+                              className="px-1 sm:px-1.5 py-0.5 rounded bg-amber-200 hover:bg-amber-300 disabled:opacity-40 text-amber-950 text-[8px] sm:text-[9px] font-black leading-none cursor-pointer"
                             >
                               {t.cutBtn}
                             </button>
                             <button
                               type="button"
-                              disabled={isMarksBlocked}
+                              disabled={locked}
                               onClick={() => requestColumnAction("clear", col)}
-                              className="px-1.5 py-0.5 rounded bg-rose-200 hover:bg-rose-300 disabled:opacity-40 text-rose-950 text-[9px] font-black leading-none cursor-pointer"
+                              className="px-1 sm:px-1.5 py-0.5 rounded bg-rose-200 hover:bg-rose-300 disabled:opacity-40 text-rose-950 text-[8px] sm:text-[9px] font-black leading-none cursor-pointer"
                             >
                               {t.clearBtn}
+                            </button>
+                          </div>
+                          <div className="pt-0.5">
+                            <button
+                              type="button"
+                              disabled={!canSend}
+                              title={
+                                missingCount > 0
+                                  ? `${t.sendBlockedMissingErr} (${missingCount})`
+                                  : t.sendMarksBtn
+                              }
+                              onClick={() => requestSendColumn(col)}
+                              className={`w-full px-1.5 sm:px-2 py-1 rounded-lg text-[9px] sm:text-[10px] font-black border cursor-pointer ${
+                                locked
+                                  ? "bg-emerald-700 text-white border-emerald-400 cursor-default"
+                                  : missingCount > 0
+                                  ? "bg-slate-600 text-slate-300 border-slate-500 opacity-75 cursor-not-allowed"
+                                  : "bg-amber-300 hover:bg-amber-400 text-slate-950 border-black"
+                              }`}
+                            >
+                              {locked
+                                ? t.sentBadge
+                                : missingCount > 0
+                                ? `${t.sendMarksBtn} (${missingCount})`
+                                : t.sendMarksBtn}
                             </button>
                           </div>
                         </div>
@@ -2272,19 +2712,34 @@ export default function TeacherRegisteringMarks({
                   classStudents.map((stu, sIdx) => {
                     const stickySolidBg =
                       sIdx % 2 === 0 ? "bg-[#bae6fd]" : "bg-[#7dd3fc]";
-                    const rowBg =
-                      sIdx % 2 === 0 ? "bg-sky-200" : "bg-sky-300/90";
+                    const rowBg = sIdx % 2 === 0 ? "bg-sky-200" : "bg-sky-300/90";
+                    const isExpanded = expandedStudentId === stu.id;
                     return (
                       <tr key={stu.id} className={rowBg}>
                         <td
-                          className={`sticky left-0 z-10 ${stickySolidBg} p-2 border-b border-r-2 border-sky-600 font-bold text-slate-700 text-center`}
+                          className={`sticky left-0 z-10 ${stickySolidBg} p-1.5 sm:p-2 border-b border-r border-sky-600 font-bold text-slate-700 text-center`}
                         >
                           {sIdx + 1}
                         </td>
                         <td
-                          className={`sticky left-10 z-10 ${stickySolidBg} p-2 border-b border-r-4 border-black font-black text-slate-950 whitespace-nowrap shadow-[3px_0_6px_rgba(0,0,0,0.25)]`}
+                          onClick={() =>
+                            setExpandedStudentId((prev) =>
+                              prev === stu.id ? null : stu.id
+                            )
+                          }
+                          title={stu.fullName}
+                          className={`sticky left-7 sm:left-10 z-10 ${stickySolidBg} p-1.5 sm:p-2 border-b border-r-2 sm:border-r-4 border-black font-black text-slate-950 shadow-[3px_0_6px_rgba(0,0,0,0.25)] cursor-pointer ${
+                            isExpanded
+                              ? "whitespace-normal max-w-[165px]"
+                              : "whitespace-nowrap max-w-[112px] sm:max-w-none truncate"
+                          }`}
                         >
-                          {stu.fullName}
+                          <span className="sm:hidden">
+                            {isExpanded
+                              ? stu.fullName
+                              : formatCompactLearnerName(stu.fullName)}
+                          </span>
+                          <span className="hidden sm:inline">{stu.fullName}</span>
                         </td>
                         {dynamicColumns.map((col, cIdx) => {
                           const draftKey = `${stu.id}__${col.key}`;
@@ -2297,7 +2752,8 @@ export default function TeacherRegisteringMarks({
                             col,
                             dynamicColumns.length
                           );
-                          const cellDisabled = cell.absent || isMarksBlocked;
+                          const locked = isColumnLocked(col.key);
+                          const cellDisabled = cell.absent || locked;
                           const isBelowHalf =
                             !cell.absent &&
                             typeof cell.value === "number" &&
@@ -2306,7 +2762,7 @@ export default function TeacherRegisteringMarks({
                           return (
                             <td
                               key={col.key}
-                              className="p-1.5 border-b border-r-2 border-sky-600 last:border-r-0 text-center align-top"
+                              className="p-1 sm:p-1.5 border-b border-r border-sky-600 last:border-r-0 text-center align-top"
                             >
                               <div className="flex flex-col items-center gap-1">
                                 <div className="flex items-center justify-center gap-1">
@@ -2324,38 +2780,30 @@ export default function TeacherRegisteringMarks({
                                         : inputDrafts[draftKey] ?? ""
                                     }
                                     onChange={(e) =>
-                                      handleCellChange(
-                                        stu.id,
-                                        col,
-                                        e.target.value
-                                      )
+                                      handleCellChange(stu.id, col, e.target.value)
                                     }
-                                    onPaste={(e) =>
-                                      handleCellPaste(e, col, sIdx)
-                                    }
-                                    onKeyDown={(e) =>
-                                      handleKeyDownCell(e, sIdx, cIdx)
-                                    }
-                                    className={`w-16 px-2 py-1 rounded-lg border-2 text-center font-mono font-black text-xs focus:outline-none focus:ring-2 focus:ring-indigo-600 ${
+                                    onPaste={(e) => handleCellPaste(e, col, sIdx)}
+                                    onKeyDown={(e) => handleKeyDownCell(e, sIdx, cIdx)}
+                                    className={`w-11 sm:w-16 px-1 sm:px-2 py-1 rounded-lg border-2 text-center font-mono font-black text-[11px] sm:text-xs focus:outline-none focus:ring-2 focus:ring-indigo-600 ${
                                       alertMsg
                                         ? "bg-red-100 border-red-600 text-red-800"
                                         : cell.absent
                                         ? "bg-amber-200 border-amber-600 text-amber-950"
                                         : isBelowHalf
                                         ? "bg-red-100 border-red-600 text-red-700"
-                                        : isMarksBlocked
+                                        : locked
                                         ? "bg-slate-200 border-slate-500 text-slate-600"
                                         : "bg-sky-100 border-sky-600 text-slate-950"
                                     }`}
                                   />
                                   <button
                                     type="button"
-                                    disabled={isMarksBlocked}
+                                    disabled={locked}
                                     title={t.markAbsentTitle}
                                     onClick={() =>
                                       toggleAbsentForStudentColumn(stu.id, col)
                                     }
-                                    className={`px-1.5 py-1 rounded-lg text-[10px] font-black border disabled:opacity-40 cursor-pointer ${
+                                    className={`px-1 sm:px-1.5 py-1 rounded-lg text-[9px] sm:text-[10px] font-black border disabled:opacity-40 cursor-pointer ${
                                       cell.absent
                                         ? "bg-amber-400 border-amber-700 text-slate-950"
                                         : "bg-sky-300 border-sky-600 text-slate-800 hover:bg-amber-100"
@@ -2367,7 +2815,7 @@ export default function TeacherRegisteringMarks({
                                 {alertMsg && (
                                   <div
                                     role="alert"
-                                    className="max-w-[140px] px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-black leading-tight text-left"
+                                    className="max-w-[130px] px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-black leading-tight text-left"
                                   >
                                     {alertMsg}
                                   </div>
@@ -2383,29 +2831,70 @@ export default function TeacherRegisteringMarks({
               </tbody>
               {classStudents.length > 0 && (
                 <tfoot>
-                  <tr className="bg-indigo-950 text-white font-black text-[11px]">
+                  <tr className="bg-indigo-950 text-white font-black text-[10px] sm:text-[11px]">
                     <td
                       colSpan={2}
-                      className="sticky left-0 z-20 bg-indigo-950 p-2.5 border-r-4 border-black uppercase shadow-[3px_0_6px_rgba(0,0,0,0.45)]"
+                      className="sticky left-0 z-20 bg-indigo-950 p-2 sm:p-2.5 border-r-2 sm:border-r-4 border-black uppercase shadow-[3px_0_6px_rgba(0,0,0,0.45)]"
                     >
                       {t.footerAnalysisTitle}
                     </td>
                     {dynamicColumns.map((col) => {
                       const st = columnAnalysis[col.key];
+                      const missingCount = st?.missingStudents.length ?? 0;
+                      const isOpen = openMissingColKey === col.key;
                       return (
                         <td
                           key={`analysis-${col.key}`}
-                          className="p-2 border-r-2 border-indigo-700 last:border-r-0 text-center leading-tight"
+                          className="p-1.5 sm:p-2 border-r border-indigo-700 last:border-r-0 text-center leading-tight align-top space-y-1"
                         >
                           <div className="text-amber-300">
-                            {t.avgLabel} {st?.avgScore ?? 0} /{" "}
-                            {st?.maxPerStudent ?? 0}
+                            {t.avgLabel} {st?.avgScore ?? 0} / {st?.maxPerStudent ?? 0}
                           </div>
-                          <div className="text-[10px] text-indigo-200">
+                          <div className="text-[9px] sm:text-[10px] text-indigo-200">
                             {t.avgOf100Label} {st?.avgOf100 ?? 0}%
                           </div>
-                          <div className="text-[10px] text-rose-200">
+                          <div className="text-[9px] sm:text-[10px] text-rose-200">
                             {t.absentCountLabel} {st?.absentCount ?? 0}
+                          </div>
+                          <div
+                            ref={isOpen ? missingPopoverRef : undefined}
+                            className="pt-1 relative"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenMissingColKey((prev) =>
+                                  prev === col.key ? null : col.key
+                                )
+                              }
+                              className={`w-full px-1.5 py-1 rounded-lg text-[9px] sm:text-[10px] font-black border cursor-pointer ${
+                                missingCount === 0
+                                  ? "bg-emerald-700 text-white border-emerald-300"
+                                  : "bg-amber-300 hover:bg-amber-400 text-slate-950 border-black"
+                              }`}
+                            >
+                              {missingCount === 0
+                                ? t.missingNoneLabel
+                                : `${t.missingBtnLabel}: ${missingCount}`}
+                            </button>
+                            {isOpen && (
+                              <div className="mt-1.5 bg-slate-950 text-white border-2 border-amber-300 rounded-xl p-2 text-left text-[10px] shadow-2xl">
+                                <div className="font-black text-amber-300 mb-1">
+                                  {t.missingListTitle}
+                                </div>
+                                {missingCount === 0 ? (
+                                  <div className="text-emerald-300">
+                                    {t.missingNoneLabel}
+                                  </div>
+                                ) : (
+                                  <ul className="list-disc pl-3.5 space-y-0.5 max-h-36 overflow-y-auto">
+                                    {st.missingStudents.map((name) => (
+                                      <li key={name}>{name}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </td>
                       );
@@ -2414,6 +2903,77 @@ export default function TeacherRegisteringMarks({
                 </tfoot>
               )}
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* SEND MARKS CONFIRMATION MODAL */}
+      {pendingSendCol && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
+          <div
+            role="alertdialog"
+            aria-live="assertive"
+            className="bg-white border-2 border-slate-950 rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-3"
+          >
+            <h4 className="text-sm font-black uppercase text-slate-950">
+              {t.sendMarksConfirmTitle} — {pendingSendCol.label}
+            </h4>
+            <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+              {t.sendMarksConfirmBody}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleConfirmSendColumn}
+                className="px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black cursor-pointer"
+              >
+                {t.okBtn}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingSendCol(null)}
+                className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-black cursor-pointer"
+              >
+                {t.cancelBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUBJECT EDIT REQUEST MODAL */}
+      {showRequestEditModal && activeSubject && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
+          <div className="bg-white border-2 border-slate-950 rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-3">
+            <h4 className="text-sm font-black uppercase text-slate-950">
+              {t.requestEditModalTitle} — ({selectedClass}) {activeSubject.name} • {activeTerm}
+            </h4>
+            <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+              {t.requestEditModalBody}
+            </p>
+            <textarea
+              rows={3}
+              value={requestEditReason}
+              onChange={(e) => setRequestEditReason(e.target.value)}
+              placeholder={t.requestEditPlaceholder}
+              className="w-full rounded-2xl border-2 border-slate-900 p-2.5 text-xs font-medium text-slate-950 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleSubmitSubjectEditRequest}
+                className="px-4 py-1.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-black cursor-pointer"
+              >
+                {t.submitRequestBtn}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRequestEditModal(false)}
+                className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-black cursor-pointer"
+              >
+                {t.cancelBtn}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -2448,7 +3008,7 @@ export default function TeacherRegisteringMarks({
                       : "bg-red-700 hover:bg-red-800"
                   }`}
                 >
-                  {t.confirmBtn}
+                  {t.okBtn}
                 </button>
                 <button
                   type="button"
